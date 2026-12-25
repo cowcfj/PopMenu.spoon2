@@ -2,6 +2,8 @@
 
 function buildPreferencesHTML(initialPayload) {
     const safeJSON = JSON.stringify(initialPayload).replace(/<\/script>/gi, "<\\/script>");
+    const rawFontSize = Math.round(Number(initialPayload && initialPayload.settings && initialPayload.settings.uiFontSize));
+    const initialFontSize = Number.isFinite(rawFontSize) ? Math.min(18, Math.max(12, rawFontSize)) : 14;
     return `<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -25,6 +27,7 @@ function buildPreferencesHTML(initialPayload) {
     --seg-bg: rgba(0, 0, 0, 0.06);
     --seg-active: #ffffff;
     --danger: #ff3b30;
+    --ui-font-size: ${initialFontSize}px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -48,7 +51,7 @@ function buildPreferencesHTML(initialPayload) {
   html, body {
     margin: 0; padding: 0; height: 100%;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", sans-serif;
-    font-size: 13px; color: var(--text); background: var(--bg);
+    font-size: var(--ui-font-size); color: var(--text); background: var(--bg);
     overflow: hidden;
   }
   .app { display: flex; flex-direction: column; height: 100%; }
@@ -66,7 +69,7 @@ function buildPreferencesHTML(initialPayload) {
   }
   .tab-btn {
     border: none; background: transparent; color: var(--muted);
-    font-size: 13px; font-weight: 500; padding: 6px 12px; border-radius: 6px;
+    font-size: var(--ui-font-size); font-weight: 500; padding: 6px 12px; border-radius: 6px;
     cursor: pointer; transition: all 0.15s ease;
   }
   .tab-btn.active {
@@ -78,13 +81,13 @@ function buildPreferencesHTML(initialPayload) {
     width: 100%; padding: 7px 10px 7px 30px;
     border-radius: 8px; border: 1px solid var(--border);
     background: var(--input-bg); color: var(--text);
-    font-size: 13px; outline: none;
+    font-size: var(--ui-font-size); outline: none;
     -webkit-user-select: text; user-select: text;
   }
   .search-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
   .search-icon {
     position: absolute; left: 9px; top: 50%; transform: translateY(-50%);
-    color: var(--muted); font-size: 13px; pointer-events: none;
+    color: var(--muted); font-size: var(--ui-font-size); pointer-events: none;
   }
 
   /* Scrollable Body */
@@ -107,18 +110,18 @@ function buildPreferencesHTML(initialPayload) {
   .action-row.disabled-row .action-title { color: var(--muted); }
   .action-info { flex: 1; min-width: 0; }
   .action-title-line { display: flex; align-items: center; gap: 6px; }
-  .action-title { font-weight: 500; font-size: 13px; }
+  .action-title { font-weight: 500; font-size: var(--ui-font-size); }
   .badge-tag {
-    font-size: 10px; padding: 1px 5px; border-radius: 4px;
+    font-size: calc(var(--ui-font-size) * 0.77); padding: 1px 5px; border-radius: 4px;
     background: var(--seg-bg); color: var(--muted); font-weight: 500;
   }
-  .action-desc { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .action-desc { font-size: calc(var(--ui-font-size) * 0.85); color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .order-btns { display: flex; gap: 3px; }
   .icon-btn {
-    width: 24px; height: 22px; border-radius: 5px; border: 1px solid var(--border);
+    min-width: 1.9em; height: 1.8em; border-radius: 5px; border: 1px solid var(--border);
     background: transparent; color: var(--muted); cursor: pointer;
-    display: flex; align-items: center; justify-content: center; font-size: 11px;
+    display: flex; align-items: center; justify-content: center; font-size: calc(var(--ui-font-size) * 0.85);
   }
   .icon-btn:hover:not(:disabled) { background: var(--seg-bg); color: var(--text); }
   .icon-btn:disabled { opacity: 0.25; cursor: default; }
@@ -140,7 +143,7 @@ function buildPreferencesHTML(initialPayload) {
 
   /* General Settings Cards */
   .section-title {
-    font-size: 11px; font-weight: 600; color: var(--muted);
+    font-size: calc(var(--ui-font-size) * 0.85); font-weight: 600; color: var(--muted);
     text-transform: uppercase; letter-spacing: 0.04em;
     margin: 14px 4px 6px;
   }
@@ -155,13 +158,13 @@ function buildPreferencesHTML(initialPayload) {
   }
   .setting-row:last-child { border-bottom: none; }
   .setting-label { font-weight: 500; }
-  .setting-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .setting-sub { font-size: calc(var(--ui-font-size) * 0.85); color: var(--muted); margin-top: 2px; }
 
   /* Swatches & Pill Choices */
   .choice-group { display: flex; gap: 6px; flex-wrap: wrap; }
   .choice-pill {
     border: 1px solid var(--border); background: transparent; color: var(--text);
-    padding: 5px 10px; border-radius: 7px; font-size: 12px; cursor: pointer;
+    padding: 5px 10px; border-radius: 7px; font-size: calc(var(--ui-font-size) * 0.92); cursor: pointer;
     display: flex; align-items: center; gap: 6px; transition: all 0.15s ease;
   }
   .choice-pill.active {
@@ -174,11 +177,11 @@ function buildPreferencesHTML(initialPayload) {
 
   .range-wrap { display: flex; align-items: center; gap: 8px; }
   .range-wrap input[type="range"] { width: 110px; accent-color: var(--accent); }
-  .range-val { width: 42px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+  .range-val { min-width: 3.6em; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: calc(var(--ui-font-size) * 0.92); }
 
   .text-input {
     padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--input-bg); color: var(--text); font-size: 12px; outline: none;
+    background: var(--input-bg); color: var(--text); font-size: calc(var(--ui-font-size) * 0.92); outline: none;
     -webkit-user-select: text; user-select: text;
   }
   .text-input:focus { border-color: var(--accent); }
@@ -186,11 +189,11 @@ function buildPreferencesHTML(initialPayload) {
   .excluded-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; }
   .chip {
     display: inline-flex; align-items: center; gap: 5px;
-    background: var(--seg-bg); padding: 3px 8px; border-radius: 6px; font-size: 11px;
+    background: var(--seg-bg); padding: 3px 8px; border-radius: 6px; font-size: calc(var(--ui-font-size) * 0.85);
   }
   .chip button {
     border: none; background: transparent; color: var(--muted);
-    cursor: pointer; padding: 0; font-size: 13px; line-height: 1;
+    cursor: pointer; padding: 0; font-size: var(--ui-font-size); line-height: 1;
   }
   .chip button:hover { color: var(--danger); }
 
@@ -200,11 +203,11 @@ function buildPreferencesHTML(initialPayload) {
     display: flex; align-items: center; justify-content: space-between;
     background: var(--bg);
   }
-  .footer-status { font-size: 11px; color: var(--muted); }
+  .footer-status { font-size: calc(var(--ui-font-size) * 0.85); color: var(--muted); }
   .footer-btns { display: flex; gap: 8px; }
   .btn {
     border: 1px solid var(--border); background: var(--card); color: var(--text);
-    padding: 5px 11px; border-radius: 7px; font-size: 12px; font-weight: 500; cursor: pointer;
+    padding: 5px 11px; border-radius: 7px; font-size: calc(var(--ui-font-size) * 0.92); font-weight: 500; cursor: pointer;
   }
   .btn:hover { background: var(--card-hover); }
   .btn:disabled { opacity: 0.55; cursor: wait; }
@@ -236,6 +239,20 @@ function buildPreferencesHTML(initialPayload) {
 
     <!-- Tab 2: General -->
     <div class="pane" id="pane-general">
+      <div class="section-title">視窗外觀</div>
+      <div class="card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">介面文字大小</div>
+            <div class="setting-sub">調整偏好設定視窗字體大小（12–18 px）；劃詞原生選單跟隨系統設定</div>
+          </div>
+          <div class="range-wrap">
+            <input type="range" id="optUiFontSize" min="12" max="18" step="1" />
+            <span class="range-val" id="optUiFontSizeVal"></span>
+          </div>
+        </div>
+      </div>
+
       <div class="section-title">浮動按鈕外觀</div>
       <div class="card">
         <div class="setting-row">
@@ -509,7 +526,19 @@ function buildPreferencesHTML(initialPayload) {
     updateFooterCount();
   }
 
+  function applyUiFontSize(value) {
+    const raw = Math.round(Number(value));
+    const size = Number.isFinite(raw) ? Math.min(18, Math.max(12, raw)) : 14;
+    document.documentElement.style.setProperty("--ui-font-size", size + "px");
+    const slider = document.getElementById("optUiFontSize");
+    const valEl = document.getElementById("optUiFontSizeVal");
+    if (slider) slider.value = String(size);
+    if (valEl) valEl.textContent = size + " px";
+    return size;
+  }
+
   function renderGeneral() {
+    applyUiFontSize(settings.uiFontSize);
     document.querySelectorAll("#themeChoices .choice-pill").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.theme === settings.badgeTheme);
     });
@@ -732,6 +761,10 @@ function buildPreferencesHTML(initialPayload) {
   document.getElementById("optShowMenuBarIcon").addEventListener("change", async (e) => {
     await send("updateSetting", { key: "showMenuBarIcon", value: e.target.checked });
     flashStatus(e.target.checked ? "已顯示選單列圖示" : "已隱藏選單列圖示");
+  });
+  document.getElementById("optUiFontSize").addEventListener("input", async (e) => {
+    const v = applyUiFontSize(e.target.value);
+    await send("updateSetting", { key: "uiFontSize", value: v });
   });
   document.getElementById("optHoverDelay").addEventListener("input", async (e) => {
     const v = parseFloat(e.target.value);
