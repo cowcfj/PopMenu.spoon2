@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.0](https://github.com/cowcfj/PopMenu.spoon2/compare/v1.1.0...v1.2.0) (2026-12-25)
+
+
+### Features
+
+* add English and Traditional Chinese UI language setting ([eef66a0](https://github.com/cowcfj/PopMenu.spoon2/commit/eef66a0053b7d3fb6d93b1c5f131109e3ef81cd5))
+* add English and Traditional Chinese UI language setting ([645975e](https://github.com/cowcfj/PopMenu.spoon2/commit/645975e3402b60210eba9f502811f9f799729b78))
+
+
+### Bug Fixes
+
+* launch Pot and Easydict reliably on cold start ([f6164ba](https://github.com/cowcfj/PopMenu.spoon2/commit/f6164ba8ba4c80837e4c5eb5fe7498de0134b9fe))
+* launch Pot and Easydict reliably on cold start ([b43d9d5](https://github.com/cowcfj/PopMenu.spoon2/commit/b43d9d53f796c721cf56ed14a89841b992b6267a))
+
 ## [1.1.0](https://github.com/cowcfj/PopMenu.spoon2/compare/v1.0.0...v1.1.0) (2026-12-25)
 
 
