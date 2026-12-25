@@ -24,32 +24,32 @@ try {
 // Master action registry (all toggleable & reorderable from the Preferences UI)
 const ACTION_DEFS = [
     // Context-aware smart actions (only shown when selection matches)
-    { id: "openlink", label: "開啟連結", desc: "選到網址時自動顯示並以瀏覽器開啟", group: "smart", smart: true, shortcut: "O", defaultEnabled: true },
-    { id: "openmail", label: "寄送郵件", desc: "選到 Email 時自動顯示並開啟郵件", group: "smart", smart: true, defaultEnabled: true },
-    { id: "revealfile", label: "在 Finder 中顯示", desc: "選到本機檔案或資料夾路徑時自動顯示", group: "smart", smart: true, shortcut: "F", defaultEnabled: true },
+    { id: "openlink", label: "Open Link", desc: "Auto-shows when a URL is selected and opens it in browser", labelZh: "開啟連結", descZh: "選到網址時自動顯示並以瀏覽器開啟", group: "smart", smart: true, shortcut: "O", defaultEnabled: true },
+    { id: "openmail", label: "Send Email", desc: "Auto-shows when an email address is selected", labelZh: "寄送郵件", descZh: "選到 Email 時自動顯示並開啟郵件", group: "smart", smart: true, defaultEnabled: true },
+    { id: "revealfile", label: "Reveal in Finder", desc: "Auto-shows when a local file or folder path is selected", labelZh: "在 Finder 中顯示", descZh: "選到本機檔案或資料夾路徑時自動顯示", group: "smart", smart: true, shortcut: "F", defaultEnabled: true },
 
     // Core Search & Clipboard
-    { id: "search", label: "Google 搜尋", desc: "使用 Google 搜尋選取文字", group: "core", shortcut: "S", defaultEnabled: true },
-    { id: "copy", label: "複製", desc: "複製選取內容到剪貼簿", group: "core", shortcut: "C", defaultEnabled: true },
-    { id: "cut", label: "剪下", desc: "剪下選取內容", group: "core", shortcut: "X", defaultEnabled: true },
-    { id: "copy_markdown", label: "複製為 Markdown", desc: "將選取的富文字／網頁內容轉為 Markdown 並複製", group: "core", shortcut: "M", defaultEnabled: true },
-    { id: "paste", label: "貼上", desc: "貼上目前剪貼簿內容", group: "core", shortcut: "V", defaultEnabled: true },
-    { id: "paste_plain", label: "純文字貼上", desc: "清除格式並以純文字貼上", group: "core", shortcut: "P", defaultEnabled: true },
+    { id: "search", label: "Google Search", desc: "Search selected text on Google", labelZh: "Google 搜尋", descZh: "使用 Google 搜尋選取文字", group: "core", shortcut: "S", defaultEnabled: true },
+    { id: "copy", label: "Copy", desc: "Copy selected content to clipboard", labelZh: "複製", descZh: "複製選取內容到剪貼簿", group: "core", shortcut: "C", defaultEnabled: true },
+    { id: "cut", label: "Cut", desc: "Cut selected content", labelZh: "剪下", descZh: "剪下選取內容", group: "core", shortcut: "X", defaultEnabled: true },
+    { id: "copy_markdown", label: "Copy as Markdown", desc: "Convert selected rich text / HTML to Markdown and copy", labelZh: "複製為 Markdown", descZh: "將選取的富文字／網頁內容轉為 Markdown 並複製", group: "core", shortcut: "M", defaultEnabled: true },
+    { id: "paste", label: "Paste", desc: "Paste current clipboard content", labelZh: "貼上", descZh: "貼上目前剪貼簿內容", group: "core", shortcut: "V", defaultEnabled: true },
+    { id: "paste_plain", label: "Paste as Plain Text", desc: "Strip formatting and paste as plain text", labelZh: "純文字貼上", descZh: "清除格式並以純文字貼上", group: "core", shortcut: "P", defaultEnabled: true },
 
     // Translation & Reference
-    { id: "bob", label: "Bob 翻譯", desc: "呼叫 Bob 翻譯選取文字", group: "lookup", shortcut: "B", defaultEnabled: true },
-    { id: "pot", label: "Pot 翻譯", desc: "呼叫 Pot 本機服務翻譯選取文字", group: "lookup", shortcut: "T", defaultEnabled: true },
-    { id: "easydict", label: "Easydict 翻譯", desc: "透過 easydict:// 查詢翻譯", group: "lookup", shortcut: "E", defaultEnabled: true },
-    { id: "dictionary", label: "字典查詢", desc: "開啟 macOS 內建「辭典」查詢", group: "lookup", shortcut: "D", defaultEnabled: true },
-    { id: "douban", label: "豆瓣搜尋", desc: "在豆瓣綜合搜尋選取文字", group: "lookup", defaultEnabled: true },
-    { id: "douban_movie", label: "豆瓣電影搜尋", desc: "直接搜尋豆瓣電影", group: "lookup", defaultEnabled: false },
-    { id: "douban_book", label: "豆瓣讀書搜尋", desc: "直接搜尋豆瓣讀書", group: "lookup", defaultEnabled: false },
+    { id: "bob", label: "Bob Translate", desc: "Translate selected text with Bob", labelZh: "Bob 翻譯", descZh: "呼叫 Bob 翻譯選取文字", group: "lookup", shortcut: "B", defaultEnabled: true },
+    { id: "pot", label: "Pot Translate", desc: "Translate selected text via Pot local server", labelZh: "Pot 翻譯", descZh: "呼叫 Pot 本機服務翻譯選取文字", group: "lookup", shortcut: "T", defaultEnabled: true },
+    { id: "easydict", label: "Easydict Translate", desc: "Translate via easydict:// URL scheme", labelZh: "Easydict 翻譯", descZh: "透過 easydict:// 查詢翻譯", group: "lookup", shortcut: "E", defaultEnabled: true },
+    { id: "dictionary", label: "Dictionary", desc: "Look up selected text in macOS Dictionary", labelZh: "字典查詢", descZh: "開啟 macOS 內建「辭典」查詢", group: "lookup", shortcut: "D", defaultEnabled: true },
+    { id: "douban", label: "Douban Search", desc: "Search selected text on Douban", labelZh: "豆瓣搜尋", descZh: "在豆瓣綜合搜尋選取文字", group: "lookup", defaultEnabled: true },
+    { id: "douban_movie", label: "Douban Movie", desc: "Search directly on Douban Movie", labelZh: "豆瓣電影搜尋", descZh: "直接搜尋豆瓣電影", group: "lookup", defaultEnabled: false },
+    { id: "douban_book", label: "Douban Book", desc: "Search directly on Douban Book", labelZh: "豆瓣讀書搜尋", descZh: "直接搜尋豆瓣讀書", group: "lookup", defaultEnabled: false },
 
     // Text Transformations & Stats
-    { id: "zh_convert", label: "簡繁轉換器", desc: "簡體／繁體互轉（替換選字或複製）", group: "text", defaultEnabled: true },
-    { id: "case_convert", label: "大小寫轉換", desc: "大寫 / 小寫 / 首字母大寫", group: "text", defaultEnabled: true },
-    { id: "word_count", label: "字數統計", desc: "即時顯示中文字數、英文詞數與字元數", group: "text", defaultEnabled: true },
-    { id: "shortcuts", label: "macOS 捷徑", desc: "自動掃描支援輸入的系統捷徑（啟用後收進子選單）", group: "text", defaultEnabled: true },
+    { id: "zh_convert", label: "Chinese Converter", desc: "Convert Simplified / Traditional Chinese (replace or copy)", labelZh: "簡繁轉換器", descZh: "簡體／繁體互轉（替換選字或複製）", group: "text", defaultEnabled: true },
+    { id: "case_convert", label: "Change Case", desc: "UPPERCASE / lowercase / Capitalize Words", labelZh: "大小寫轉換", descZh: "大寫 / 小寫 / 首字母大寫", group: "text", defaultEnabled: true },
+    { id: "word_count", label: "Word Count", desc: "Show CJK characters, words, and character counts", labelZh: "字數統計", descZh: "即時顯示中文字數、英文詞數與字元數", group: "text", defaultEnabled: true },
+    { id: "shortcuts", label: "macOS Shortcuts", desc: "Auto-scan Shortcuts accepting input (shown in a submenu)", labelZh: "macOS 捷徑", descZh: "自動掃描支援輸入的系統捷徑（啟用後收進子選單）", group: "text", defaultEnabled: true },
 ];
 
 const ACTION_DEF_MAP = {};
@@ -72,6 +72,7 @@ function createDefaultSettings() {
         badgeTheme: "blue",       // "blue" | "amber" | "noir"
         badgeIcon: "menu",        // "menu" | "sparkle" | "bolt"
         showMenuBarIcon: true,    // Whether to show PopMenu icon in the macOS menu bar
+        language: "en",           // "en" | "zh-Hant"
         uiFontSize: 14,           // Preferences window base font size (12-18 px)
         zhConverterEngine: "auto", // "auto" | "opencc" | "macos"
         updateCheckMode: "manual", // "manual" | "auto" (auto only notifies, never overwrites)
@@ -111,6 +112,9 @@ function mergeSettings(saved) {
     }
     if (typeof merged.showMenuBarIcon !== "boolean") {
         merged.showMenuBarIcon = defaults.showMenuBarIcon;
+    }
+    if (!["en", "zh-Hant"].includes(merged.language)) {
+        merged.language = defaults.language;
     }
     const uiFontSize = Math.round(Number(merged.uiFontSize));
     merged.uiFontSize = Number.isFinite(uiFontSize)
@@ -305,8 +309,21 @@ const state = {
 };
 
 // ---------------------------------------------------------------------------
-// Helpers: Icons, Toast, Timers, Coordinates
+// Helpers: Icons, Toast, Timers, Coordinates, Localization
 // ---------------------------------------------------------------------------
+
+function getLang() {
+    return state.settings && state.settings.language === "zh-Hant" ? "zh-Hant" : "en";
+}
+
+function t(en, zh) {
+    return getLang() === "zh-Hant" ? zh : en;
+}
+
+function actionLabel(def) {
+    if (!def) return "";
+    return getLang() === "zh-Hant" ? (def.labelZh || def.label) : def.label;
+}
 
 function makeSymbolIcon(symbolName, maxSize = 15) {
     try {
@@ -694,7 +711,12 @@ function convertChinese(text, toSimplified) {
     const openccPath = engine === "macos" ? null : findOpenCC();
     if (engine === "opencc" && !openccPath) {
         return Promise.reject(
-            new Error("找不到 OpenCC（請安裝至 /opt/homebrew/bin/opencc 或 /usr/local/bin/opencc，或改選「自動」／「macOS 原生」）")
+            new Error(
+                t(
+                    "OpenCC not found (install at /opt/homebrew/bin/opencc or /usr/local/bin/opencc, or switch to Auto / macOS Native)",
+                    "找不到 OpenCC（請安裝至 /opt/homebrew/bin/opencc 或 /usr/local/bin/opencc，或改選「自動」／「macOS 原生」）"
+                )
+            )
         );
     }
     if (openccPath) {
@@ -732,7 +754,7 @@ function convertChinese(text, toSimplified) {
         if (res && res.success && typeof res.result === "string") {
             return res.result;
         }
-        throw new Error((res && res.raw) || "簡繁轉換失敗");
+        throw new Error((res && res.raw) || t("Conversion failed", "簡繁轉換失敗"));
     });
 }
 
@@ -745,7 +767,7 @@ function translateWithBob(text) {
     const script = `tell application id "com.hezongyidev.Bob"\n  translate "${escaped}"\nend tell`;
     hs.osascript.applescript(script).then((res) => {
         if (!res || !res.success) {
-            showToast("無法呼叫 Bob，請確認 Bob 已安裝並允許自動化權限");
+            showToast(t("Unable to call Bob. Ensure Bob is installed and Automation permission is allowed.", "無法呼叫 Bob，請確認 Bob 已安裝並允許自動化權限"));
             console.log("[PopMenu] Bob error: " + JSON.stringify(res));
         }
     });
@@ -768,11 +790,16 @@ function translateWithPot(text) {
                         hs.http
                             .post(url, text, { "Content-Type": "text/plain; charset=utf-8" })
                             .catch(() => {
-                                showToast(`無法連線 Pot（127.0.0.1:${port}），請確認 Pot 已開啟外部呼叫服務`);
+                                showToast(
+                                    t(
+                                        `Cannot connect to Pot (127.0.0.1:${port}). Ensure Pot's external server is enabled.`,
+                                        `無法連線 Pot（127.0.0.1:${port}），請確認 Pot 已開啟外部呼叫服務`
+                                    )
+                                );
                             });
                     });
                 } else {
-                    showToast("無法啟動 Pot");
+                    showToast(t("Unable to launch Pot", "無法啟動 Pot"));
                 }
             });
         });
@@ -780,7 +807,7 @@ function translateWithPot(text) {
 
 function translateWithEasydict(text) {
     const ok = hs.urlevent.openURL("easydict://query?text=" + encodeQuery(text));
-    if (!ok) showToast("無法開啟 Easydict");
+    if (!ok) showToast(t("Unable to open Easydict", "無法開啟 Easydict"));
 }
 
 function lookupInDictionary(text) {
@@ -816,7 +843,10 @@ function scanInputShortcuts() {
             return {
                 ok: false,
                 shortcuts: [],
-                error: "無法掃描捷徑，請確認已允許 Hammerspoon 2 的「自動化 → Shortcuts Events」權限",
+                error: t(
+                    "Unable to scan Shortcuts. Allow Hammerspoon 2 Automation permission for Shortcuts Events.",
+                    "無法掃描捷徑，請確認已允許 Hammerspoon 2 的「自動化 → Shortcuts Events」權限"
+                ),
                 settings: state.settings,
             };
         }
@@ -869,17 +899,26 @@ function runMacShortcut(shortcutItem, text) {
     `;
     hs.osascript.applescript(script).then((res) => {
         if (!res || !res.success) {
-            const detail = (res && (res.error || res.raw)) || "執行失敗";
-            showToast(`捷徑「${scName}」執行失敗：${truncateLabel(String(detail), 42)}`, 2.6);
+            const detail = (res && (res.error || res.raw)) || t("Execution failed", "執行失敗");
+            showToast(
+                t(
+                    `Shortcut "${scName}" failed: ${truncateLabel(String(detail), 42)}`,
+                    `捷徑「${scName}」執行失敗：${truncateLabel(String(detail), 42)}`
+                ),
+                2.6
+            );
             console.log("[PopMenu] Shortcut error (" + scName + "): " + JSON.stringify(res));
             return;
         }
         const out = typeof res.result === "string" ? res.result.trim() : "";
         if (out && out !== "missing value") {
             hs.pasteboard.writeString(out);
-            showToast(`已執行「${scName}」並複製結果`, 1.8);
+            showToast(
+                t(`Ran "${scName}" and copied result`, `已執行「${scName}」並複製結果`),
+                1.8
+            );
         } else {
-            showToast(`已執行「${scName}」`, 1.4);
+            showToast(t(`Ran "${scName}"`, `已執行「${scName}」`), 1.4);
         }
     });
 }
@@ -888,18 +927,18 @@ function revealInFinder(pathStr) {
     const expanded = expandTilde(pathStr);
     hs.task
         .runAsync("/usr/bin/open", ["-R", expanded])
-        .catch(() => showToast("找不到路徑：" + truncateLabel(pathStr, 36)));
+        .catch(() => showToast(t("Path not found: ", "找不到路徑：") + truncateLabel(pathStr, 36)));
 }
 
 function copyAsMarkdownAction(session) {
     const finish = (html, plain) => {
         const md = html ? htmlToMarkdown(html) : (plain || session.text || "");
         if (!md) {
-            showToast("沒有可轉換的文字");
+            showToast(t("Nothing to convert", "沒有可轉換的文字"));
             return;
         }
         hs.pasteboard.writeString(md);
-        showToast("已複製為 Markdown");
+        showToast(t("Copied as Markdown", "已複製為 Markdown"));
     };
 
     if (session.html) {
@@ -924,7 +963,7 @@ function copyAsMarkdownAction(session) {
 function pastePlainTextAction(targetApp) {
     const plain = hs.pasteboard.readString();
     if (plain === null || plain === undefined || plain.length === 0) {
-        showToast("剪貼簿目前沒有文字");
+        showToast(t("Clipboard has no text", "剪貼簿目前沒有文字"));
         return;
     }
     const saved = snapshotPasteboard();
@@ -1047,7 +1086,10 @@ function buildSingleActionMenuItem(id, ctx) {
         case "openlink":
             if (!detectedURL) return null;
             return {
-                title: `開啟連結：${truncateLabel(detectedURL.replace(/^https?:\/\//i, ""), 26)}`,
+                title: t(
+                    `Open Link: ${truncateLabel(detectedURL.replace(/^https?:\/\//i, ""), 26)}`,
+                    `開啟連結：${truncateLabel(detectedURL.replace(/^https?:\/\//i, ""), 26)}`
+                ),
                 icon: makeSymbolIcon("link"),
                 shortcut: "O",
                 fn: () => hs.urlevent.openURL(detectedURL),
@@ -1056,7 +1098,10 @@ function buildSingleActionMenuItem(id, ctx) {
         case "openmail":
             if (!detectedEmail) return null;
             return {
-                title: `寄送郵件：${truncateLabel(detectedEmail, 26)}`,
+                title: t(
+                    `Send Email: ${truncateLabel(detectedEmail, 26)}`,
+                    `寄送郵件：${truncateLabel(detectedEmail, 26)}`
+                ),
                 icon: makeSymbolIcon("envelope"),
                 fn: () => hs.urlevent.openURL("mailto:" + detectedEmail),
             };
@@ -1064,7 +1109,10 @@ function buildSingleActionMenuItem(id, ctx) {
         case "revealfile":
             if (!detectedPath) return null;
             return {
-                title: `在 Finder 中顯示：${truncateLabel(detectedPath, 24)}`,
+                title: t(
+                    `Reveal in Finder: ${truncateLabel(detectedPath, 24)}`,
+                    `在 Finder 中顯示：${truncateLabel(detectedPath, 24)}`
+                ),
                 icon: makeSymbolIcon("folder"),
                 shortcut: "F",
                 fn: () => revealInFinder(detectedPath),
@@ -1072,7 +1120,10 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "search":
             return {
-                title: `搜尋：${truncateLabel(text, 22)}`,
+                title: t(
+                    `Search: ${truncateLabel(text, 22)}`,
+                    `搜尋：${truncateLabel(text, 22)}`
+                ),
                 icon: makeSymbolIcon("magnifyingglass"),
                 shortcut: "S",
                 fn: () =>
@@ -1084,7 +1135,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "copy":
             return {
-                title: "複製",
+                title: t("Copy", "複製"),
                 icon: makeSymbolIcon("doc.on.doc"),
                 shortcut: "C",
                 fn: () => {
@@ -1095,7 +1146,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "cut":
             return {
-                title: "剪下",
+                title: t("Cut", "剪下"),
                 icon: makeSymbolIcon("scissors"),
                 shortcut: "X",
                 fn: () => sendKeyToApp(["cmd"], "x", targetApp, 0.04),
@@ -1103,7 +1154,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "copy_markdown":
             return {
-                title: "複製為 Markdown",
+                title: t("Copy as Markdown", "複製為 Markdown"),
                 icon: makeSymbolIcon("doc.richtext"),
                 shortcut: "M",
                 fn: () => copyAsMarkdownAction(session),
@@ -1111,7 +1162,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "paste":
             return {
-                title: "貼上",
+                title: t("Paste", "貼上"),
                 icon: makeSymbolIcon("doc.on.clipboard"),
                 shortcut: "V",
                 fn: () => sendKeyToApp(["cmd"], "v", targetApp, 0.04),
@@ -1119,7 +1170,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "paste_plain":
             return {
-                title: "純文字貼上",
+                title: t("Paste as Plain Text", "純文字貼上"),
                 icon: makeSymbolIcon("doc.plaintext"),
                 shortcut: "P",
                 fn: () => pastePlainTextAction(targetApp),
@@ -1127,7 +1178,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "bob":
             return {
-                title: "Bob 翻譯",
+                title: t("Bob Translate", "Bob 翻譯"),
                 icon: makeAppIcon("com.hezongyidev.Bob", "character.bubble"),
                 shortcut: "B",
                 fn: () => translateWithBob(text),
@@ -1135,7 +1186,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "pot":
             return {
-                title: "Pot 翻譯",
+                title: t("Pot Translate", "Pot 翻譯"),
                 icon: makeAppIcon("com.pot-app.desktop", "globe"),
                 shortcut: "T",
                 fn: () => translateWithPot(text),
@@ -1143,7 +1194,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "easydict":
             return {
-                title: "Easydict 翻譯",
+                title: t("Easydict Translate", "Easydict 翻譯"),
                 icon: makeAppIcon("com.izual.Easydict", "character.book.closed"),
                 shortcut: "E",
                 fn: () => translateWithEasydict(text),
@@ -1151,7 +1202,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "dictionary":
             return {
-                title: "字典查詢",
+                title: t("Dictionary", "字典查詢"),
                 icon: makeSymbolIcon("book"),
                 shortcut: "D",
                 fn: () => lookupInDictionary(text),
@@ -1159,7 +1210,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "douban":
             return {
-                title: "豆瓣搜尋",
+                title: t("Douban Search", "豆瓣搜尋"),
                 icon: makeSymbolIcon("magnifyingglass.circle"),
                 fn: () =>
                     hs.urlevent.openURL(
@@ -1169,7 +1220,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "douban_movie":
             return {
-                title: "豆瓣電影搜尋",
+                title: t("Douban Movie", "豆瓣電影搜尋"),
                 icon: makeSymbolIcon("film"),
                 fn: () =>
                     hs.urlevent.openURL(
@@ -1180,7 +1231,7 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "douban_book":
             return {
-                title: "豆瓣讀書搜尋",
+                title: t("Douban Book", "豆瓣讀書搜尋"),
                 icon: makeSymbolIcon("book.closed"),
                 fn: () =>
                     hs.urlevent.openURL(
@@ -1191,46 +1242,46 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "zh_convert":
             return {
-                title: "簡繁轉換器",
+                title: t("Chinese Converter", "簡繁轉換器"),
                 icon: makeSymbolIcon("arrow.left.arrow.right"),
                 menu: [
                     {
-                        title: "轉為繁體（替換選字）",
+                        title: t("To Traditional (Replace)", "轉為繁體（替換選字）"),
                         fn: () => {
                             convertChinese(text, false)
                                 .then((res) => replaceSelection(res, targetApp))
-                                .catch((err) => showToast("轉換失敗：" + err.message));
+                                .catch((err) => showToast(t("Conversion failed: ", "轉換失敗：") + err.message));
                         },
                     },
                     {
-                        title: "轉為簡體（替換選字）",
+                        title: t("To Simplified (Replace)", "轉為簡體（替換選字）"),
                         fn: () => {
                             convertChinese(text, true)
                                 .then((res) => replaceSelection(res, targetApp))
-                                .catch((err) => showToast("轉換失敗：" + err.message));
+                                .catch((err) => showToast(t("Conversion failed: ", "轉換失敗：") + err.message));
                         },
                     },
                     { title: "-" },
                     {
-                        title: "轉為繁體並複製",
+                        title: t("To Traditional & Copy", "轉為繁體並複製"),
                         fn: () => {
                             convertChinese(text, false)
                                 .then((res) => {
                                     hs.pasteboard.writeString(res);
-                                    showToast("已轉為繁體並複製");
+                                    showToast(t("Converted to Traditional & copied", "已轉為繁體並複製"));
                                 })
-                                .catch((err) => showToast("轉換失敗：" + err.message));
+                                .catch((err) => showToast(t("Conversion failed: ", "轉換失敗：") + err.message));
                         },
                     },
                     {
-                        title: "轉為簡體並複製",
+                        title: t("To Simplified & Copy", "轉為簡體並複製"),
                         fn: () => {
                             convertChinese(text, true)
                                 .then((res) => {
                                     hs.pasteboard.writeString(res);
-                                    showToast("已轉為簡體並複製");
+                                    showToast(t("Converted to Simplified & copied", "已轉為簡體並複製"));
                                 })
-                                .catch((err) => showToast("轉換失敗：" + err.message));
+                                .catch((err) => showToast(t("Conversion failed: ", "轉換失敗：") + err.message));
                         },
                     },
                 ],
@@ -1238,19 +1289,19 @@ function buildSingleActionMenuItem(id, ctx) {
 
         case "case_convert":
             return {
-                title: "大小寫轉換",
+                title: t("Change Case", "大小寫轉換"),
                 icon: makeSymbolIcon("textformat"),
                 menu: [
                     {
-                        title: "大寫 (UPPERCASE)",
+                        title: t("UPPERCASE", "大寫 (UPPERCASE)"),
                         fn: () => replaceSelection(text.toUpperCase(), targetApp),
                     },
                     {
-                        title: "小寫 (lowercase)",
+                        title: t("lowercase", "小寫 (lowercase)"),
                         fn: () => replaceSelection(text.toLowerCase(), targetApp),
                     },
                     {
-                        title: "首字母大寫 (Capitalize Words)",
+                        title: t("Capitalize Words", "首字母大寫 (Capitalize Words)"),
                         fn: () => replaceSelection(toCapitalizeWords(text), targetApp),
                     },
                 ],
@@ -1259,10 +1310,16 @@ function buildSingleActionMenuItem(id, ctx) {
         case "word_count": {
             const stats = computeWordStats(text);
             return {
-                title: `字數統計：${stats.totalWords} 字（${stats.charsAll} 字元）`,
+                title: t(
+                    `Word Count: ${stats.totalWords} words (${stats.charsAll} chars)`,
+                    `字數統計：${stats.totalWords} 字（${stats.charsAll} 字元）`
+                ),
                 icon: makeSymbolIcon("number"),
                 fn: () => {
-                    const detail = `字數：${stats.totalWords}（中文 ${stats.cjkCount} / 英文詞 ${stats.latinCount}）\n字元：${stats.charsAll}（不含空白 ${stats.charsNoSpace}）\n行數：${stats.lines}`;
+                    const detail = t(
+                        `Words: ${stats.totalWords} (CJK ${stats.cjkCount} / Latin ${stats.latinCount})\nChars: ${stats.charsAll} (no spaces ${stats.charsNoSpace})\nLines: ${stats.lines}`,
+                        `字數：${stats.totalWords}（中文 ${stats.cjkCount} / 英文詞 ${stats.latinCount}）\n字元：${stats.charsAll}（不含空白 ${stats.charsNoSpace}）\n行數：${stats.lines}`
+                    );
                     hs.pasteboard.writeString(detail);
                     showToast(detail, 3.0);
                 },
@@ -1275,7 +1332,7 @@ function buildSingleActionMenuItem(id, ctx) {
                 : [];
             if (enabled.length === 0) return null;
             return {
-                title: "macOS 捷徑",
+                title: t("macOS Shortcuts", "macOS 捷徑"),
                 icon: makeSymbolIcon("square.stack.3d.up"),
                 menu: enabled.map((sc) => ({
                     title: sc.name,
@@ -1325,33 +1382,33 @@ function buildPopupMenu(session) {
         });
 
         if (items.length === 0) {
-            items.push({ title: "（所有動作皆已停用）", disabled: true });
+            items.push({ title: t("(All actions are disabled)", "（所有動作皆已停用）"), disabled: true });
         }
 
         items.push({ title: "-" });
         items.push({
-            title: "偏好設定…",
+            title: t("Preferences…", "偏好設定…"),
             icon: makeSymbolIcon("slider.horizontal.3"),
             fn: () => openPreferencesWindow(),
         });
     } else {
-        items.push({ title: "（未偵測到選取文字）", disabled: true });
+        items.push({ title: t("(No text selected)", "（未偵測到選取文字）"), disabled: true });
         items.push({ title: "-" });
         items.push({
-            title: "貼上",
+            title: t("Paste", "貼上"),
             icon: makeSymbolIcon("doc.on.clipboard"),
             shortcut: "V",
             fn: () => sendKeyToApp(["cmd"], "v", targetApp, 0.04),
         });
         items.push({
-            title: "純文字貼上",
+            title: t("Paste as Plain Text", "純文字貼上"),
             icon: makeSymbolIcon("doc.plaintext"),
             shortcut: "P",
             fn: () => pastePlainTextAction(targetApp),
         });
         items.push({ title: "-" });
         items.push({
-            title: "偏好設定…",
+            title: t("Preferences…", "偏好設定…"),
             icon: makeSymbolIcon("slider.horizontal.3"),
             fn: () => openPreferencesWindow(),
         });
@@ -1676,10 +1733,11 @@ function runAppleScriptSubprocess(script) {
 }
 
 function exportSettingsToFile() {
+    const promptText = t("Export PopMenu Preferences", "匯出 PopMenu 偏好設定");
     const script = `
         activate
         try
-            set f to choose file name with prompt "匯出 PopMenu 偏好設定" default name "popmenu-settings.json"
+            set f to choose file name with prompt "${escapeAppleScriptString(promptText)}" default name "popmenu-settings.json"
             return POSIX path of f
         on error number -128
             return ""
@@ -1693,7 +1751,7 @@ function exportSettingsToFile() {
                 console.log("[PopMenu] exportSettings dialog failed: " + detail);
                 return {
                     ok: false,
-                    error: "無法開啟儲存對話框：" + truncateLabel(detail, 48),
+                    error: t("Unable to open save dialog: ", "無法開啟儲存對話框：") + truncateLabel(detail, 48),
                     settings: state.settings,
                 };
             }
@@ -1704,13 +1762,13 @@ function exportSettingsToFile() {
             const json = JSON.stringify(state.settings, null, 2);
             return writeTextFileUTF8(filePath, json).then((written) => {
                 if (!written) {
-                    return { ok: false, error: "寫入檔案失敗", settings: state.settings };
+                    return { ok: false, error: t("Failed to write file", "寫入檔案失敗"), settings: state.settings };
                 }
                 const fileName = filePath.split("/").pop() || filePath;
                 return { ok: true, path: filePath, fileName, settings: state.settings };
             });
         })
-        .catch((err) => ({ ok: false, error: "匯出失敗：" + err, settings: state.settings }))
+        .catch((err) => ({ ok: false, error: t("Export failed: ", "匯出失敗：") + err, settings: state.settings }))
         .finally(() => {
             setPrefsWindowLevel("floating");
             reactivateHammerspoon();
@@ -1718,10 +1776,11 @@ function exportSettingsToFile() {
 }
 
 function importSettingsFromFile() {
+    const promptText = t("Select a PopMenu settings file (JSON) to import", "選擇要匯入的 PopMenu 設定檔（JSON）");
     const script = `
         activate
         try
-            set f to choose file with prompt "選擇要匯入的 PopMenu 設定檔（JSON）" of type {"public.json", "json", "public.plain-text"}
+            set f to choose file with prompt "${escapeAppleScriptString(promptText)}" of type {"public.json", "json", "public.plain-text"}
             return POSIX path of f
         on error number -128
             return ""
@@ -1735,7 +1794,7 @@ function importSettingsFromFile() {
                 console.log("[PopMenu] importSettings dialog failed: " + detail);
                 return {
                     ok: false,
-                    error: "無法開啟選檔對話框：" + truncateLabel(detail, 48),
+                    error: t("Unable to open file picker: ", "無法開啟選檔對話框：") + truncateLabel(detail, 48),
                     settings: state.settings,
                 };
             }
@@ -1745,39 +1804,48 @@ function importSettingsFromFile() {
             }
             return readTextFileUTF8(filePath).then((raw) => {
                 if (raw === null) {
-                    return { ok: false, error: "讀取檔案失敗", settings: state.settings };
+                    return { ok: false, error: t("Failed to read file", "讀取檔案失敗"), settings: state.settings };
                 }
                 if (!raw.trim()) {
-                    return { ok: false, error: "設定檔是空的", settings: state.settings };
+                    return { ok: false, error: t("Settings file is empty", "設定檔是空的"), settings: state.settings };
                 }
                 let parsed;
                 try {
                     parsed = JSON.parse(raw);
                 } catch (_) {
-                    return { ok: false, error: "檔案不是有效的 JSON 格式", settings: state.settings };
+                    return { ok: false, error: t("File is not valid JSON", "檔案不是有效的 JSON 格式"), settings: state.settings };
                 }
                 if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-                    return { ok: false, error: "設定檔內容不是有效的 JSON 物件", settings: state.settings };
+                    return { ok: false, error: t("Settings file is not a valid JSON object", "設定檔內容不是有效的 JSON 物件"), settings: state.settings };
                 }
                 const knownKeys = new Set(Object.keys(createDefaultSettings()));
                 const hasKnownKey = Object.keys(parsed).some((k) => knownKeys.has(k));
                 if (!hasKnownKey) {
-                    return { ok: false, error: "找不到可識別的 PopMenu 設定欄位", settings: state.settings };
+                    return { ok: false, error: t("No recognized PopMenu settings keys found", "找不到可識別的 PopMenu 設定欄位"), settings: state.settings };
                 }
                 state.settings = mergeSettings(parsed);
                 saveSettings();
                 if (!state.settings.enabled) hideBadge();
                 rebuildBadgeAppearance(false);
                 refreshStatusBar();
+                updatePrefsWindowTitle();
                 const fileName = filePath.split("/").pop() || filePath;
                 return { ok: true, path: filePath, fileName, settings: state.settings };
             });
         })
-        .catch((err) => ({ ok: false, error: "匯入失敗：" + err, settings: state.settings }))
+        .catch((err) => ({ ok: false, error: t("Import failed: ", "匯入失敗：") + err, settings: state.settings }))
         .finally(() => {
             setPrefsWindowLevel("floating");
             reactivateHammerspoon();
         });
+}
+
+function updatePrefsWindowTitle() {
+    try {
+        if (state.prefsWindow && typeof state.prefsWindow.windowTitle === "function") {
+            state.prefsWindow.windowTitle(t("PopMenu Preferences", "PopMenu 偏好設定"));
+        }
+    } catch (_) {}
 }
 
 function handlePrefsMessage(body) {
@@ -1806,6 +1874,7 @@ function handlePrefsMessage(body) {
             "badgeTheme",
             "badgeIcon",
             "showMenuBarIcon",
+            "language",
             "uiFontSize",
             "zhConverterEngine",
             "updateCheckMode",
@@ -1813,6 +1882,9 @@ function handlePrefsMessage(body) {
             "excludedApps",
         ]);
         if (allowedKeys.has(payload.key)) {
+            if (payload.key === "language" && !["en", "zh-Hant"].includes(payload.value)) {
+                return { settings: state.settings };
+            }
             if (payload.key === "uiFontSize") {
                 const n = Math.round(Number(payload.value));
                 if (!Number.isFinite(n)) {
@@ -1839,6 +1911,9 @@ function handlePrefsMessage(body) {
             if (payload.key === "badgeTheme" || payload.key === "badgeIcon") {
                 rebuildBadgeAppearance(false);
             }
+            if (payload.key === "language") {
+                updatePrefsWindowTitle();
+            }
             saveSettings();
             refreshStatusBar();
         }
@@ -1852,13 +1927,14 @@ function handlePrefsMessage(body) {
         saveSettings();
         rebuildBadgeAppearance(false);
         refreshStatusBar();
+        updatePrefsWindowTitle();
     } else if (type === "exportSettings") {
         return exportSettingsToFile();
     } else if (type === "importSettings") {
         return importSettingsFromFile();
     } else if (type === "previewBadge") {
         showBadgeNearCursor(
-            { text: "範例預覽文字", html: null, targetApp: hs.application.frontmost(), pos: hs.mouse.absolutePosition() },
+            { text: t("Sample preview text", "範例預覽文字"), html: null, targetApp: hs.application.frontmost(), pos: hs.mouse.absolutePosition() },
             3.5
         );
     } else if (type === "checkUpdateNow") {
@@ -1910,7 +1986,7 @@ function openPreferencesWindow() {
     const win = hs.ui
         .window({ x, y, w, h })
         .titled(true)
-        .windowTitle("PopMenu 偏好設定")
+        .windowTitle(t("PopMenu Preferences", "PopMenu 偏好設定"))
         .closable(true)
         .miniaturizable(true)
         .allowResize(true)
@@ -2065,7 +2141,9 @@ function refreshStatusBar() {
         state.statusMenuBar.title = isOn ? "≡" : "⏸";
     }
     state.statusMenuBar.setTooltip(
-        isOn ? "PopMenu（劃詞浮動選單：已啟用）" : "PopMenu（劃詞浮動選單：已暫停）"
+        isOn
+            ? t("PopMenu (Selection Menu: Enabled)", "PopMenu（劃詞浮動選單：已啟用）")
+            : t("PopMenu (Selection Menu: Paused)", "PopMenu（劃詞浮動選單：已暫停）")
     );
 }
 
@@ -2076,13 +2154,14 @@ function buildQuickToggleSubmenu() {
         .map((id) => ACTION_DEF_MAP[id])
         .filter(Boolean)
         .map((def) => ({
-            title: def.label,
+            title: actionLabel(def),
             checked: enabledMap[def.id] !== false,
             fn: () => {
                 state.settings.actionEnabled[def.id] = !(enabledMap[def.id] !== false);
                 saveSettings();
                 showToast(
-                    (state.settings.actionEnabled[def.id] ? "已開啟：" : "已停用：") + def.label,
+                    (state.settings.actionEnabled[def.id] ? t("Enabled: ", "已開啟：") : t("Disabled: ", "已停用：")) +
+                        actionLabel(def),
                     1.1
                 );
             },
@@ -2090,13 +2169,13 @@ function buildQuickToggleSubmenu() {
 
     items.push({ title: "-" });
     items.push({
-        title: "開啟全部動作",
+        title: t("Enable All Actions", "開啟全部動作"),
         fn: () => {
             ACTION_DEFS.forEach((d) => {
                 state.settings.actionEnabled[d.id] = true;
             });
             saveSettings();
-            showToast("已開啟全部動作");
+            showToast(t("Enabled all actions", "已開啟全部動作"));
         },
     });
     return items;
@@ -2160,8 +2239,11 @@ function checkForUpdatesSilently() {
             const currentVer = String(SPOON_META.version || "").trim();
             if (currentVer && compareVersions(latestTag, currentVer) > 0) {
                 hs.notify.show(
-                    `PopMenu 發現新版本 ${latestTag}`,
-                    `目前版本 v${currentVer}；可從選單列或偏好設定點選「檢查更新…」進行更新。`
+                    t(`PopMenu update available: ${latestTag}`, `PopMenu 發現新版本 ${latestTag}`),
+                    t(
+                        `Current version v${currentVer}. Use "Check for Updates…" in the menu bar or Preferences to update.`,
+                        `目前版本 v${currentVer}；可從選單列或偏好設定點選「檢查更新…」進行更新。`
+                    )
                 );
             }
         })
@@ -2170,32 +2252,44 @@ function checkForUpdatesSilently() {
 
 function checkForUpdates() {
     if (!hs.spoons || typeof hs.spoons.update !== "function") {
-        showToast("目前版本的 Hammerspoon 2 不支援自動更新 API", 2.5);
+        showToast(
+            t("This Hammerspoon 2 version does not support auto-update API", "目前版本的 Hammerspoon 2 不支援自動更新 API"),
+            2.5
+        );
         return;
     }
     if (hs.spoons.isUpdating) {
-        showToast("正在更新中，請稍候…", 1.8);
+        showToast(t("Update already in progress…", "正在更新中，請稍候…"), 1.8);
         return;
     }
-    showToast("正在檢查 PopMenu 更新…", 1.5);
+    showToast(t("Checking for PopMenu updates…", "正在檢查 PopMenu 更新…"), 1.5);
     hs.spoons
         .update("PopMenu")
         .then((updated) => {
             if (updated) {
                 hs.notify.show(
-                    "PopMenu 已有新版本下載完成",
-                    "請點選「重新載入 Hammerspoon 2 設定」以套用新版。"
+                    t("PopMenu update downloaded", "PopMenu 已有新版本下載完成"),
+                    t(
+                        "Click \"Reload Hammerspoon 2 Config\" to apply the new version.",
+                        "請點選「重新載入 Hammerspoon 2 設定」以套用新版。"
+                    )
                 );
             } else {
-                showToast("PopMenu 已是最新版本", 2.0);
+                showToast(t("PopMenu is up to date", "PopMenu 已是最新版本"), 2.0);
             }
         })
         .catch((err) => {
             const msg = String((err && (err.code || err.message)) || err || "");
             if (msg.includes("ENOTINSTALLED") || msg.includes("ENOSOURCE")) {
-                showToast("本機開發模式無法透過 GitHub 更新，請改用 git pull", 3.0);
+                showToast(
+                    t("Local dev mode cannot update via GitHub; use git pull instead", "本機開發模式無法透過 GitHub 更新，請改用 git pull"),
+                    3.0
+                );
             } else {
-                showToast("檢查更新失敗：" + truncateLabel(msg, 48), 3.0);
+                showToast(
+                    t("Update check failed: ", "檢查更新失敗：") + truncateLabel(msg, 48),
+                    3.0
+                );
             }
         });
 }
@@ -2205,18 +2299,18 @@ function setupStatusMenuBar() {
     refreshStatusBar();
     state.statusMenuBar.setMenu(() => [
         {
-            title: "偏好設定視窗…",
+            title: t("Preferences…", "偏好設定視窗…"),
             icon: makeSymbolIcon("slider.horizontal.3"),
             fn: () => openPreferencesWindow(),
         },
         {
-            title: "快速開關動作",
+            title: t("Quick Toggle Actions", "快速開關動作"),
             icon: makeSymbolIcon("checklist"),
             menu: buildQuickToggleSubmenu(),
         },
         { title: "-" },
         {
-            title: "啟用劃詞浮動按鈕",
+            title: t("Enable Selection Floating Badge", "啟用劃詞浮動按鈕"),
             checked: !!state.settings.enabled,
             fn: () => {
                 state.settings.enabled = !state.settings.enabled;
@@ -2226,7 +2320,7 @@ function setupStatusMenuBar() {
             },
         },
         {
-            title: "剪貼簿備援讀取（適用瀏覽器／Electron）",
+            title: t("Clipboard Fallback (for Browsers / Electron)", "剪貼簿備援讀取（適用瀏覽器／Electron）"),
             checked: !!state.settings.useClipboardFallback,
             fn: () => {
                 state.settings.useClipboardFallback = !state.settings.useClipboardFallback;
@@ -2235,12 +2329,12 @@ function setupStatusMenuBar() {
         },
         { title: "-" },
         {
-            title: "預覽浮動按鈕樣式",
+            title: t("Preview Floating Badge", "預覽浮動按鈕樣式"),
             icon: makeSymbolIcon("eye"),
             fn: () => {
                 showBadgeNearCursor(
                     {
-                        text: "範例預覽文字",
+                        text: t("Sample preview text", "範例預覽文字"),
                         html: null,
                         targetApp: hs.application.frontmost(),
                         pos: hs.mouse.absolutePosition(),
@@ -2250,17 +2344,17 @@ function setupStatusMenuBar() {
             },
         },
         {
-            title: "立即開啟動作選單（快捷鍵 ⌥⇧P）",
+            title: t("Open Action Menu Now (⌥⇧P)", "立即開啟動作選單（快捷鍵 ⌥⇧P）"),
             fn: () => triggerMenuViaHotkey(),
         },
         { title: "-" },
         {
-            title: "檢查更新…",
+            title: t("Check for Updates…", "檢查更新…"),
             icon: makeSymbolIcon("arrow.triangle.2.circlepath"),
             fn: () => checkForUpdates(),
         },
         {
-            title: "重新載入 Hammerspoon 2 設定",
+            title: t("Reload Hammerspoon 2 Config", "重新載入 Hammerspoon 2 設定"),
             fn: () => hs.reload(),
         },
     ]);
@@ -2290,14 +2384,20 @@ function checkRequiredPermissions() {
     const hasPost = hs.permissions.checkEventPosting();
     if (!hasAX) {
         hs.notify.show(
-            "PopMenu 需要輔助使用權限",
-            "請在「系統設定 → 隱私權與安全性 → 輔助使用」開啟 Hammerspoon 2。"
+            t("PopMenu needs Accessibility permission", "PopMenu 需要輔助使用權限"),
+            t(
+                "Enable Hammerspoon 2 in System Settings → Privacy & Security → Accessibility.",
+                "請在「系統設定 → 隱私權與安全性 → 輔助使用」開啟 Hammerspoon 2。"
+            )
         );
         hs.permissions.requestAccessibility();
     } else if (!hasPost) {
         hs.notify.show(
-            "PopMenu 需要事件輸入權限",
-            "請允許 Hammerspoon 2 傳送按鍵事件，並重啟 Hammerspoon 2 以啟用複製／貼上與替換功能。"
+            t("PopMenu needs Event Posting permission", "PopMenu 需要事件輸入權限"),
+            t(
+                "Allow Hammerspoon 2 to post keyboard events and restart it to enable copy/paste and replace actions.",
+                "請允許 Hammerspoon 2 傳送按鍵事件，並重啟 Hammerspoon 2 以啟用複製／貼上與替換功能。"
+            )
         );
         hs.permissions.requestEventPosting();
     }
@@ -2308,7 +2408,12 @@ function toggleEnabled() {
     if (!state.settings.enabled) hideBadge();
     saveSettings();
     refreshStatusBar();
-    showToast(state.settings.enabled ? "已啟用 PopMenu 劃詞浮動按鈕" : "已暫停 PopMenu 劃詞浮動按鈕", 1.2);
+    showToast(
+        state.settings.enabled
+            ? t("PopMenu selection badge enabled", "已啟用 PopMenu 劃詞浮動按鈕")
+            : t("PopMenu selection badge paused", "已暫停 PopMenu 劃詞浮動按鈕"),
+        1.2
+    );
 }
 
 function init() {
@@ -2413,15 +2518,15 @@ const spoon = {
     bindings: {
         openMenu: {
             pressed: () => triggerMenuViaHotkey(),
-            message: "開啟 PopMenu 動作選單",
+            message: "Open PopMenu action menu",
         },
         openPreferences: {
             pressed: () => openPreferencesWindow(),
-            message: "開啟 PopMenu 偏好設定",
+            message: "Open PopMenu preferences",
         },
         toggleEnabled: {
             pressed: () => toggleEnabled(),
-            message: "啟用／暫停 PopMenu 劃詞浮動按鈕",
+            message: "Toggle PopMenu selection badge",
         },
     },
 };
