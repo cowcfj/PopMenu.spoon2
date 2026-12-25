@@ -49,6 +49,7 @@ const ACTION_DEFS = [
     { id: "zh_convert", label: "簡繁轉換器", desc: "簡體／繁體互轉（替換選字或複製）", group: "text", defaultEnabled: true },
     { id: "case_convert", label: "大小寫轉換", desc: "大寫 / 小寫 / 首字母大寫", group: "text", defaultEnabled: true },
     { id: "word_count", label: "字數統計", desc: "即時顯示中文字數、英文詞數與字元數", group: "text", defaultEnabled: true },
+    { id: "shortcuts", label: "macOS 捷徑", desc: "自動掃描支援輸入的系統捷徑（啟用後收進子選單）", group: "text", defaultEnabled: true },
 ];
 
 const ACTION_DEF_MAP = {};
@@ -90,6 +91,7 @@ function createDefaultSettings() {
         ],
         actionOrder,
         actionEnabled,
+        enabledShortcuts: [], // [{ id, name }] selected by user in Preferences
     };
 }
 
@@ -160,6 +162,20 @@ function mergeSettings(saved) {
 
     if (!["manual", "auto"].includes(merged.updateCheckMode)) {
         merged.updateCheckMode = "manual";
+    }
+
+    if (!Array.isArray(merged.enabledShortcuts)) {
+        merged.enabledShortcuts = [];
+    } else {
+        const seenSc = new Set();
+        merged.enabledShortcuts = merged.enabledShortcuts
+            .filter((item) => item && typeof item.id === "string" && item.id.trim() && typeof item.name === "string" && item.name.trim())
+            .map((item) => ({ id: item.id.trim(), name: item.name.trim() }))
+            .filter((item) => {
+                if (seenSc.has(item.id)) return false;
+                seenSc.add(item.id);
+                return true;
+            });
     }
 
     return merged;
@@ -768,6 +784,101 @@ function lookupInDictionary(text) {
     hs.urlevent.openURL("dict://" + encodeQuery(cleaned));
 }
 
+function scanInputShortcuts() {
+    const script = `
+        set us to ASCII character 31
+        set rs to ASCII character 30
+        tell application "Shortcuts Events"
+            set allNames to name of every shortcut
+            set allIDs to id of every shortcut
+            set allAccepts to accepts input of every shortcut
+        end tell
+        set outLines to {}
+        repeat with i from 1 to count of allIDs
+            if (item i of allAccepts) is true then
+                set end of outLines to (item i of allIDs) & us & (item i of allNames)
+            end if
+        end repeat
+        set AppleScript's text item delimiters to rs
+        set resultText to outLines as string
+        set AppleScript's text item delimiters to ""
+        return resultText
+    `;
+    return runAppleScriptSubprocess(script).then((res) => {
+        if (!res || !res.success) {
+            const detail = (res && res.error) || "無法連線 Shortcuts Events";
+            console.log("[PopMenu] scanInputShortcuts failed: " + detail);
+            return {
+                ok: false,
+                shortcuts: [],
+                error: "無法掃描捷徑，請確認已允許 Hammerspoon 2 的「自動化 → Shortcuts Events」權限",
+                settings: state.settings,
+            };
+        }
+        const raw = res.result || "";
+        const shortcuts = [];
+        const nameById = {};
+        if (raw) {
+            raw.split("\u001e").forEach((entry) => {
+                const idx = entry.indexOf("\u001f");
+                if (idx <= 0) return;
+                const id = entry.slice(0, idx).trim();
+                const name = entry.slice(idx + 1).trim();
+                if (!id || !name) return;
+                shortcuts.push({ id, name });
+                nameById[id] = name;
+            });
+        }
+        // Keep renamed shortcuts in sync while preserving user opt-in selection
+        let changed = false;
+        const synced = (state.settings.enabledShortcuts || []).map((item) => {
+            if (nameById[item.id] && nameById[item.id] !== item.name) {
+                changed = true;
+                return { id: item.id, name: nameById[item.id] };
+            }
+            return item;
+        });
+        if (changed) {
+            state.settings.enabledShortcuts = synced;
+            saveSettings();
+        }
+        return { ok: true, shortcuts, settings: state.settings };
+    });
+}
+
+function runMacShortcut(shortcutItem, text) {
+    if (!shortcutItem || !shortcutItem.id) return;
+    const scName = shortcutItem.name || shortcutItem.id;
+    const escapedId = escapeAppleScriptString(shortcutItem.id);
+    const escapedInput = escapeAppleScriptString(text || "");
+    const script = `
+        tell application "Shortcuts Events"
+            set sc to first shortcut whose id is "${escapedId}"
+            set outVal to run sc with input "${escapedInput}"
+            try
+                return outVal as text
+            on error
+                return ""
+            end try
+        end tell
+    `;
+    hs.osascript.applescript(script).then((res) => {
+        if (!res || !res.success) {
+            const detail = (res && (res.error || res.raw)) || "執行失敗";
+            showToast(`捷徑「${scName}」執行失敗：${truncateLabel(String(detail), 42)}`, 2.6);
+            console.log("[PopMenu] Shortcut error (" + scName + "): " + JSON.stringify(res));
+            return;
+        }
+        const out = typeof res.result === "string" ? res.result.trim() : "";
+        if (out && out !== "missing value") {
+            hs.pasteboard.writeString(out);
+            showToast(`已執行「${scName}」並複製結果`, 1.8);
+        } else {
+            showToast(`已執行「${scName}」`, 1.4);
+        }
+    });
+}
+
 function revealInFinder(pathStr) {
     const expanded = expandTilde(pathStr);
     hs.task
@@ -1150,6 +1261,21 @@ function buildSingleActionMenuItem(id, ctx) {
                     hs.pasteboard.writeString(detail);
                     showToast(detail, 3.0);
                 },
+            };
+        }
+
+        case "shortcuts": {
+            const enabled = Array.isArray(state.settings.enabledShortcuts)
+                ? state.settings.enabledShortcuts
+                : [];
+            if (enabled.length === 0) return null;
+            return {
+                title: "macOS 捷徑",
+                icon: makeSymbolIcon("square.stack.3d.up"),
+                menu: enabled.map((sc) => ({
+                    title: sc.name,
+                    fn: () => runMacShortcut(sc, text),
+                })),
             };
         }
 
@@ -1724,6 +1850,23 @@ function handlePrefsMessage(body) {
         );
     } else if (type === "checkUpdateNow") {
         checkForUpdates();
+    } else if (type === "scanShortcuts") {
+        return scanInputShortcuts();
+    } else if (type === "toggleShortcut" && payload && typeof payload.id === "string") {
+        const id = payload.id.trim();
+        const name = typeof payload.name === "string" ? payload.name.trim() : id;
+        const list = Array.isArray(state.settings.enabledShortcuts)
+            ? [...state.settings.enabledShortcuts]
+            : [];
+        const idx = list.findIndex((item) => item.id === id);
+        if (payload.enabled) {
+            if (idx === -1 && id) list.push({ id, name });
+            else if (idx >= 0) list[idx] = { id, name };
+        } else if (idx >= 0) {
+            list.splice(idx, 1);
+        }
+        state.settings.enabledShortcuts = list;
+        saveSettings();
     }
 
     return { settings: state.settings };
