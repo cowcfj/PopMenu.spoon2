@@ -72,6 +72,7 @@ function createDefaultSettings() {
         badgeTheme: "blue",       // "blue" | "amber" | "noir"
         badgeIcon: "menu",        // "menu" | "sparkle" | "bolt"
         showMenuBarIcon: true,    // Whether to show PopMenu icon in the macOS menu bar
+        uiFontSize: 14,           // Preferences window base font size (12-18 px)
         zhConverterEngine: "auto", // "auto" | "opencc" | "macos"
         updateCheckMode: "manual", // "manual" | "auto" (auto only notifies, never overwrites)
         dragThresholdPx: 4,
@@ -111,6 +112,10 @@ function mergeSettings(saved) {
     if (typeof merged.showMenuBarIcon !== "boolean") {
         merged.showMenuBarIcon = defaults.showMenuBarIcon;
     }
+    const uiFontSize = Math.round(Number(merged.uiFontSize));
+    merged.uiFontSize = Number.isFinite(uiFontSize)
+        ? Math.min(18, Math.max(12, uiFontSize))
+        : defaults.uiFontSize;
     if (!["blue", "amber", "noir"].includes(merged.badgeTheme)) {
         merged.badgeTheme = defaults.badgeTheme;
     }
@@ -1801,12 +1806,20 @@ function handlePrefsMessage(body) {
             "badgeTheme",
             "badgeIcon",
             "showMenuBarIcon",
+            "uiFontSize",
             "zhConverterEngine",
             "updateCheckMode",
             "potPort",
             "excludedApps",
         ]);
         if (allowedKeys.has(payload.key)) {
+            if (payload.key === "uiFontSize") {
+                const n = Math.round(Number(payload.value));
+                if (!Number.isFinite(n)) {
+                    return { settings: state.settings };
+                }
+                payload.value = Math.min(18, Math.max(12, n));
+            }
             if (
                 payload.key === "zhConverterEngine" &&
                 !["auto", "opencc", "macos"].includes(payload.value)
