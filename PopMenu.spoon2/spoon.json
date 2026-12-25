@@ -1,0 +1,8 @@
+{
+  "name": "PopMenu",
+  "author": "cowcfj",
+  "version": "1.0.0",
+  "description": "PopClip-style text selection floating badge with hover native dropdown menu, visual preferences UI, and smart actions for Hammerspoon 2.",
+  "license": "MIT",
+  "homepage": "https://github.com/cowcfj/PopMenu.spoon2"
+}

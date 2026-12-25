@@ -1,0 +1,1909 @@
+// PopClip-style Selection Menu for Hammerspoon 2
+// Scheme B: High-contrast mini floating badge on text selection -> hover (or click) to open native macOS dropdown menu.
+// Includes UI Preferences Window + Menu Bar Quick Toggles persisted via hs.userdefaults.
+// Fallback hotkey: Option + Shift + P (⌥⇧P)
+
+const { buildPreferencesHTML } = require("./prefs");
+
+const STORAGE_KEY = "popmenu.settings.v1";
+
+// Master action registry (all toggleable & reorderable from the Preferences UI)
+const ACTION_DEFS = [
+    // Context-aware smart actions (only shown when selection matches)
+    { id: "openlink", label: "開啟連結", desc: "選到網址時自動顯示並以瀏覽器開啟", group: "smart", smart: true, shortcut: "O", defaultEnabled: true },
+    { id: "openmail", label: "寄送郵件", desc: "選到 Email 時自動顯示並開啟郵件", group: "smart", smart: true, defaultEnabled: true },
+    { id: "revealfile", label: "在 Finder 中顯示", desc: "選到本機檔案或資料夾路徑時自動顯示", group: "smart", smart: true, shortcut: "F", defaultEnabled: true },
+
+    // Core Search & Clipboard
+    { id: "search", label: "Google 搜尋", desc: "使用 Google 搜尋選取文字", group: "core", shortcut: "S", defaultEnabled: true },
+    { id: "copy", label: "複製", desc: "複製選取內容到剪貼簿", group: "core", shortcut: "C", defaultEnabled: true },
+    { id: "cut", label: "剪下", desc: "剪下選取內容", group: "core", shortcut: "X", defaultEnabled: true },
+    { id: "copy_markdown", label: "複製為 Markdown", desc: "將選取的富文字／網頁內容轉為 Markdown 並複製", group: "core", shortcut: "M", defaultEnabled: true },
+    { id: "paste", label: "貼上", desc: "貼上目前剪貼簿內容", group: "core", shortcut: "V", defaultEnabled: true },
+    { id: "paste_plain", label: "純文字貼上", desc: "清除格式並以純文字貼上", group: "core", shortcut: "P", defaultEnabled: true },
+
+    // Translation & Reference
+    { id: "bob", label: "Bob 翻譯", desc: "呼叫 Bob 翻譯選取文字", group: "lookup", shortcut: "B", defaultEnabled: true },
+    { id: "pot", label: "Pot 翻譯", desc: "呼叫 Pot 本機服務翻譯選取文字", group: "lookup", shortcut: "T", defaultEnabled: true },
+    { id: "easydict", label: "Easydict 翻譯", desc: "透過 easydict:// 查詢翻譯", group: "lookup", shortcut: "E", defaultEnabled: true },
+    { id: "dictionary", label: "字典查詢", desc: "開啟 macOS 內建「辭典」查詢", group: "lookup", shortcut: "D", defaultEnabled: true },
+    { id: "douban", label: "豆瓣搜尋", desc: "在豆瓣綜合搜尋選取文字", group: "lookup", defaultEnabled: true },
+    { id: "douban_movie", label: "豆瓣電影搜尋", desc: "直接搜尋豆瓣電影", group: "lookup", defaultEnabled: false },
+    { id: "douban_book", label: "豆瓣讀書搜尋", desc: "直接搜尋豆瓣讀書", group: "lookup", defaultEnabled: false },
+
+    // Text Transformations & Stats
+    { id: "zh_convert", label: "簡繁轉換器", desc: "簡體／繁體互轉（替換選字或複製）", group: "text", defaultEnabled: true },
+    { id: "case_convert", label: "大小寫轉換", desc: "大寫 / 小寫 / 首字母大寫", group: "text", defaultEnabled: true },
+    { id: "word_count", label: "字數統計", desc: "即時顯示中文字數、英文詞數與字元數", group: "text", defaultEnabled: true },
+];
+
+const ACTION_DEF_MAP = {};
+ACTION_DEFS.forEach((d) => {
+    ACTION_DEF_MAP[d.id] = d;
+});
+
+function createDefaultSettings() {
+    const actionEnabled = {};
+    const actionOrder = [];
+    ACTION_DEFS.forEach((d) => {
+        actionEnabled[d.id] = d.defaultEnabled;
+        actionOrder.push(d.id);
+    });
+    return {
+        enabled: true,
+        useClipboardFallback: true,
+        hoverOpenDelay: 0.07,
+        badgeAutoHideSeconds: 4.5,
+        badgeTheme: "blue",       // "blue" | "amber" | "noir"
+        badgeIcon: "menu",        // "menu" | "sparkle" | "bolt"
+        showMenuBarIcon: true,    // Whether to show PopMenu icon in the macOS menu bar
+        dragThresholdPx: 4,
+        hotkeyMods: ["alt", "shift"],
+        hotkeyKey: "p",
+        potPort: 60828,
+        searchEngineURL: "https://www.google.com/search?q=",
+        excludedApps: [
+            "net.tenshu.Hammerspoon-2",
+            "com.apple.ScreenContinuity",
+            "com.apple.loginwindow",
+        ],
+        noClipboardFallbackApps: [
+            "com.figma.Desktop",
+            "com.bohemiancoding.sketch3",
+            "com.adobe.Photoshop",
+        ],
+        actionOrder,
+        actionEnabled,
+    };
+}
+
+function loadSettings() {
+    const defaults = createDefaultSettings();
+    let saved = null;
+    try {
+        saved = hs.userdefaults.get(STORAGE_KEY);
+    } catch (_) {}
+
+    if (!saved || typeof saved !== "object") {
+        return defaults;
+    }
+
+    const merged = { ...defaults, ...saved };
+
+    // Reconcile actionEnabled with current ACTION_DEFS
+    const nextEnabled = { ...defaults.actionEnabled };
+    if (saved.actionEnabled && typeof saved.actionEnabled === "object") {
+        Object.keys(nextEnabled).forEach((id) => {
+            if (typeof saved.actionEnabled[id] === "boolean") {
+                nextEnabled[id] = saved.actionEnabled[id];
+            }
+        });
+    }
+    merged.actionEnabled = nextEnabled;
+
+    // Reconcile actionOrder (drop removed IDs, append any newly added IDs)
+    const validSavedOrder = Array.isArray(saved.actionOrder)
+        ? saved.actionOrder.filter((id) => !!ACTION_DEF_MAP[id])
+        : [];
+    const seen = new Set(validSavedOrder);
+    defaults.actionOrder.forEach((id) => {
+        if (!seen.has(id)) validSavedOrder.push(id);
+    });
+    merged.actionOrder = validSavedOrder;
+
+    // Ensure Hammerspoon 2 itself stays excluded
+    if (!Array.isArray(merged.excludedApps)) {
+        merged.excludedApps = [...defaults.excludedApps];
+    } else if (!merged.excludedApps.includes("net.tenshu.Hammerspoon-2")) {
+        merged.excludedApps.unshift("net.tenshu.Hammerspoon-2");
+    }
+
+    return merged;
+}
+
+function saveSettings() {
+    try {
+        hs.userdefaults.set(STORAGE_KEY, state.settings);
+    } catch (err) {
+        console.log("[PopMenu] Failed to save settings: " + err);
+    }
+}
+
+// Safe pasteboard UTIs to snapshot/restore without triggering lazy expensive conversions
+const RESTORE_UTIS = [
+    "public.utf8-plain-text",
+    "public.html",
+    "public.rtf",
+    "public.url",
+    "public.file-url",
+    "public.png",
+    "public.tiff",
+];
+
+// UI roles that indicate window chrome rather than selectable text
+const NON_TEXT_AX_ROLES = new Set([
+    "AXTitleBar",
+    "AXWindow",
+    "AXToolbar",
+    "AXScrollBar",
+    "AXSlider",
+    "AXMenuBar",
+    "AXMenuBarItem",
+    "AXMenu",
+    "AXMenuItem",
+    "AXSplitter",
+    "AXGrowArea",
+    "AXDockItem",
+    "AXCloseButton",
+    "AXMinimizeButton",
+    "AXZoomButton",
+    "AXFullScreenButton",
+]);
+
+const BADGE_WIDTH = 36;
+const BADGE_HEIGHT = 30;
+
+const BADGE_THEMES = {
+    blue: {
+        normal: [
+            { red: 0.16, green: 0.58, blue: 1.0, alpha: 0.98 },
+            { red: 0.0, green: 0.39, blue: 0.9, alpha: 0.98 },
+        ],
+        hover: [
+            { red: 0.28, green: 0.67, blue: 1.0, alpha: 1.0 },
+            { red: 0.06, green: 0.48, blue: 0.98, alpha: 1.0 },
+        ],
+        stroke: { white: 1, alpha: 0.95 },
+        strokeWidth: 1.5,
+    },
+    amber: {
+        normal: [
+            { red: 1.0, green: 0.68, blue: 0.16, alpha: 0.98 },
+            { red: 0.9, green: 0.42, blue: 0.0, alpha: 0.98 },
+        ],
+        hover: [
+            { red: 1.0, green: 0.76, blue: 0.28, alpha: 1.0 },
+            { red: 0.96, green: 0.5, blue: 0.05, alpha: 1.0 },
+        ],
+        stroke: { white: 1, alpha: 0.95 },
+        strokeWidth: 1.5,
+    },
+    noir: {
+        normal: [
+            { red: 0.11, green: 0.11, blue: 0.13, alpha: 0.98 },
+            { red: 0.06, green: 0.06, blue: 0.08, alpha: 0.98 },
+        ],
+        hover: [
+            { red: 0.2, green: 0.21, blue: 0.25, alpha: 1.0 },
+            { red: 0.13, green: 0.14, blue: 0.17, alpha: 1.0 },
+        ],
+        stroke: { white: 1, alpha: 0.98 },
+        strokeWidth: 1.8,
+    },
+};
+
+const state = {
+    settings: createDefaultSettings(),
+    session: null,           // { text, html, targetApp, pos }
+    badgeCanvas: null,
+    badgeShowing: false,
+    badgeFrame: null,
+    menuOpen: false,
+    autoHideTimer: null,
+    hoverTimer: null,
+    captureTimer: null,
+    fallbackPollTimer: null,
+    popupMenuBar: null,
+    statusMenuBar: null,
+    prefsWindow: null,
+    prefsWebView: null,
+    eventTap: null,
+    hotkey: null,
+    appListener: null,
+    // Mouse tracking
+    downPos: null,
+    didDrag: false,
+    lastClickTime: 0,
+    lastClickPos: null,
+    clickCount: 0,
+    cachedOpenCCPath: undefined,
+};
+
+// ---------------------------------------------------------------------------
+// Helpers: Icons, Toast, Timers, Coordinates
+// ---------------------------------------------------------------------------
+
+function makeSymbolIcon(symbolName, maxSize = 15) {
+    try {
+        const img = HSImage.fromSymbol(symbolName);
+        if (!img) return undefined;
+        const orig = img.size;
+        if (orig && orig.w > 0 && orig.h > 0) {
+            const scale = maxSize / Math.max(orig.w, orig.h);
+            img.size = new HSSize(orig.w * scale, orig.h * scale);
+        } else {
+            img.size = new HSSize(maxSize, maxSize);
+        }
+        img.template = true;
+        return img;
+    } catch (_) {
+        return undefined;
+    }
+}
+
+function makeAppIcon(bundleID, fallbackSymbol, size = 16) {
+    try {
+        const img = HSImage.fromAppBundle(bundleID, fallbackSymbol || "app");
+        if (!img) return makeSymbolIcon(fallbackSymbol || "app", size);
+        img.size = new HSSize(size, size);
+        img.template = false;
+        return img;
+    } catch (_) {
+        return makeSymbolIcon(fallbackSymbol || "app", size);
+    }
+}
+
+function showToast(message, seconds = 1.6) {
+    try {
+        hs.ui.alert(message).duration(seconds).padding(14).show();
+    } catch (_) {
+        hs.notify.show("PopMenu", message);
+    }
+}
+
+function stopTimer(timerRefName) {
+    if (state[timerRefName]) {
+        try {
+            state[timerRefName].stop();
+        } catch (_) {}
+        state[timerRefName] = null;
+    }
+}
+
+function dist(a, b) {
+    if (!a || !b) return 0;
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    return Math.sqrt(dx * dx + dy * dy);
+}
+
+function isPointInRect(pt, rect, margin = 2) {
+    if (!pt || !rect) return false;
+    return (
+        pt.x >= rect.x - margin &&
+        pt.x <= rect.x + rect.w + margin &&
+        pt.y >= rect.y - margin &&
+        pt.y <= rect.y + rect.h + margin
+    );
+}
+
+function escapeAppleScriptString(str) {
+    return str
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/\r/g, "\\r")
+        .replace(/\n/g, "\\n")
+        .replace(/\t/g, "\\t");
+}
+
+function truncateLabel(str, maxLen = 28) {
+    const oneLine = str.replace(/\s+/g, " ").trim();
+    if (oneLine.length <= maxLen) return oneLine;
+    return oneLine.slice(0, maxLen - 1) + "…";
+}
+
+function encodeQuery(str) {
+    try {
+        return hs.http.encodeForQuery(str);
+    } catch (_) {
+        return encodeURIComponent(str);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pasteboard Snapshot / Restore & Selection Replacement
+// ---------------------------------------------------------------------------
+
+function snapshotPasteboard() {
+    try {
+        const items = hs.pasteboard.readItems({ types: RESTORE_UTIS });
+        return Array.isArray(items) ? items : [];
+    } catch (_) {
+        const fallbackText = hs.pasteboard.readString();
+        if (fallbackText !== null && fallbackText !== undefined) {
+            return [{ "public.utf8-plain-text": fallbackText }];
+        }
+        return [];
+    }
+}
+
+function restorePasteboard(items) {
+    try {
+        if (items && items.length > 0) {
+            hs.pasteboard.writeItems(items);
+        } else {
+            hs.pasteboard.clear();
+        }
+    } catch (_) {}
+}
+
+function sendKeyToApp(mods, key, targetApp, delaySec = 0.05) {
+    const run = () => {
+        try {
+            if (targetApp && targetApp.isRunning) {
+                if (!targetApp.isActive) {
+                    targetApp.activate();
+                }
+                hs.timer.doAfter(0.03, () => {
+                    hs.eventtap.keyStroke(mods, key, targetApp);
+                });
+            } else {
+                hs.eventtap.keyStroke(mods, key);
+            }
+        } catch (err) {
+            console.log("[PopMenu] keyStroke error: " + err);
+        }
+    };
+    if (delaySec > 0) {
+        hs.timer.doAfter(delaySec, run);
+    } else {
+        run();
+    }
+}
+
+function replaceSelection(newText, targetApp) {
+    if (typeof newText !== "string") return;
+    const saved = snapshotPasteboard();
+    hs.pasteboard.writeString(newText);
+
+    const doPaste = () => {
+        try {
+            if (targetApp && targetApp.isRunning && !targetApp.isActive) {
+                targetApp.activate();
+            }
+        } catch (_) {}
+        hs.timer.doAfter(0.04, () => {
+            hs.eventtap.keyStroke(["cmd"], "v", targetApp || null);
+            hs.timer.doAfter(0.24, () => restorePasteboard(saved));
+        });
+    };
+
+    hs.timer.doAfter(0.05, doPaste);
+}
+
+// ---------------------------------------------------------------------------
+// Text Detection & Parsers (URL, Email, File Path, Word Count, HTML->MD)
+// ---------------------------------------------------------------------------
+
+function detectURL(text) {
+    const trimmed = text.trim();
+    if (!trimmed || /\n/.test(trimmed)) return null;
+
+    const explicit = trimmed.match(/^(https?:\/\/[^\s<>"{}|\\^`[\]]+)$/i);
+    if (explicit) return explicit[1];
+
+    const wwwMatch = trimmed.match(/^(www\.[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?:\/[^\s]*)?)$/i);
+    if (wwwMatch) return "https://" + wwwMatch[1];
+
+    const bareMatch = trimmed.match(
+        /^([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:com|org|net|io|dev|app|ai|edu|gov|cn|tw|hk|jp|uk|co|me|cc|xyz|info|so|gg|tv)(?:[:/][^\s]*)?)$/i
+    );
+    if (bareMatch) return "https://" + bareMatch[1];
+
+    const embedded = trimmed.match(/(https?:\/\/[^\s<>"{}|\\^`[\]]+)/i);
+    if (embedded) return embedded[1];
+
+    return null;
+}
+
+function detectEmail(text) {
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.length > 200) return null;
+    const match = trimmed.match(/^([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})$/);
+    return match ? match[1] : null;
+}
+
+function normalizeCandidatePath(text) {
+    let p = text.trim();
+    if (!p || /\n/.test(p) || p.length > 1024) return null;
+
+    if (
+        (p.startsWith('"') && p.endsWith('"')) ||
+        (p.startsWith("'") && p.endsWith("'")) ||
+        (p.startsWith("`") && p.endsWith("`"))
+    ) {
+        p = p.slice(1, -1).trim();
+    }
+
+    if (p.startsWith("file://")) {
+        try {
+            p = decodeURIComponent(p.replace(/^file:\/\//, ""));
+        } catch (_) {
+            p = p.replace(/^file:\/\//, "");
+        }
+    }
+
+    const strippedLineCol = p.replace(/:\d+(?::\d+)?$/, "");
+
+    if (
+        strippedLineCol.startsWith("/") ||
+        strippedLineCol.startsWith("~/") ||
+        strippedLineCol === "~"
+    ) {
+        return strippedLineCol;
+    }
+    return null;
+}
+
+function expandTilde(p) {
+    if (p === "~") return hs.fs.homeDirectory();
+    if (p.startsWith("~/")) return hs.fs.homeDirectory() + p.slice(1);
+    return p;
+}
+
+function detectExistingFilePath(text) {
+    const candidate = normalizeCandidatePath(text);
+    if (!candidate) return null;
+    try {
+        if (hs.fs.exists(candidate)) {
+            return expandTilde(candidate);
+        }
+    } catch (_) {}
+    return null;
+}
+
+function computeWordStats(text) {
+    const charsAll = text.length;
+    const charsNoSpace = text.replace(/\s/g, "").length;
+    const cjkMatches = text.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g);
+    const cjkCount = cjkMatches ? cjkMatches.length : 0;
+    const latinWords = text
+        .replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, " ")
+        .match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g);
+    const latinCount = latinWords ? latinWords.length : 0;
+    const totalWords = cjkCount + latinCount;
+    const lines = text.length === 0 ? 0 : text.split(/\r\n|\r|\n/).length;
+
+    return { charsAll, charsNoSpace, cjkCount, latinCount, totalWords, lines };
+}
+
+function toCapitalizeWords(text) {
+    return text.replace(
+        /(^|[\s(\[{"'/-])([a-zA-Z])([a-zA-Z']*)/g,
+        (_, prefix, first, rest) => prefix + first.toUpperCase() + rest.toLowerCase()
+    );
+}
+
+function decodeHtmlEntities(str) {
+    try {
+        return hs.http.convertHtmlEntities(str);
+    } catch (_) {
+        return str
+            .replace(/&nbsp;/gi, " ")
+            .replace(/&amp;/gi, "&")
+            .replace(/&lt;/gi, "<")
+            .replace(/&gt;/gi, ">")
+            .replace(/&quot;/gi, '"')
+            .replace(/&#39;/gi, "'");
+    }
+}
+
+function htmlToMarkdown(html) {
+    if (!html) return "";
+    let s = html;
+
+    s = s.replace(/<!--[\s\S]*?-->/g, "");
+    s = s.replace(/<(head|style|script|noscript)[^>]*>[\s\S]*?<\/\1>/gi, "");
+
+    const codeBlocks = [];
+    s = s.replace(/<pre[^>]*>\s*(?:<code[^>]*>)?([\s\S]*?)(?:<\/code>)?\s*<\/pre>/gi, (_, code) => {
+        const cleanCode = decodeHtmlEntities(code.replace(/<[^>]+>/g, "")).replace(/^\n+|\n+$/g, "");
+        const token = `@@CODEBLOCK_${codeBlocks.length}@@`;
+        codeBlocks.push("\n\n```\n" + cleanCode + "\n```\n\n");
+        return token;
+    });
+
+    s = s.replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, (_, code) => {
+        const clean = decodeHtmlEntities(code.replace(/<[^>]+>/g, ""));
+        return "`" + clean + "`";
+    });
+
+    for (let level = 1; level <= 6; level++) {
+        const re = new RegExp(`<h${level}[^>]*>([\\s\\S]*?)<\\/h${level}>`, "gi");
+        s = s.replace(re, (_, inner) => `\n\n${"#".repeat(level)} ${inner.trim()}\n\n`);
+    }
+
+    s = s.replace(/<img[^>]*>/gi, (tag) => {
+        const srcMatch = tag.match(/src=["']([^"']+)["']/i);
+        if (!srcMatch) return "";
+        const altMatch = tag.match(/alt=["']([^"']*)["']/i);
+        const alt = altMatch ? altMatch[1] : "";
+        return `![${alt}](${srcMatch[1]})`;
+    });
+
+    s = s.replace(/<a[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, label) => {
+        const cleanLabel = label.replace(/<[^>]+>/g, "").trim();
+        if (!cleanLabel) return href;
+        if (cleanLabel === href) return `<${href}>`;
+        return `[${cleanLabel}](${href})`;
+    });
+
+    s = s.replace(/<(strong|b)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi, (_, __, inner) => {
+        const t = inner.trim();
+        return t ? `**${t}**` : "";
+    });
+    s = s.replace(/<(em|i)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi, (_, __, inner) => {
+        const t = inner.trim();
+        return t ? `*${t}*` : "";
+    });
+    s = s.replace(/<(del|s|strike)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi, (_, __, inner) => {
+        const t = inner.trim();
+        return t ? `~~${t}~~` : "";
+    });
+
+    s = s.replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, inner) => {
+        const lines = inner
+            .replace(/<br\s*\/?>/gi, "\n")
+            .replace(/<[^>]+>/g, "")
+            .trim()
+            .split("\n")
+            .map((line) => "> " + line.trim());
+        return "\n\n" + lines.join("\n") + "\n\n";
+    });
+
+    s = s.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_, inner) => {
+        const clean = inner.replace(/<\/?p[^>]*>/gi, "").trim();
+        return `\n- ${clean}`;
+    });
+    s = s.replace(/<\/(ul|ol)>/gi, "\n\n");
+
+    s = s.replace(/<hr\s*\/?>/gi, "\n\n---\n\n");
+    s = s.replace(/<br\s*\/?>/gi, "\n");
+    s = s.replace(/<\/(p|div|section|article|tr)>/gi, "\n\n");
+    s = s.replace(/<\/(td|th)>/gi, " | ");
+    s = s.replace(/<[^>]+>/g, "");
+    s = decodeHtmlEntities(s);
+
+    codeBlocks.forEach((block, i) => {
+        s = s.replace(`@@CODEBLOCK_${i}@@`, block);
+    });
+
+    return s
+        .replace(/\u00a0/g, " ")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+// ---------------------------------------------------------------------------
+// Simplified <-> Traditional Chinese Converter
+// ---------------------------------------------------------------------------
+
+function findOpenCC() {
+    if (state.cachedOpenCCPath !== undefined) return state.cachedOpenCCPath;
+    const candidates = ["/opt/homebrew/bin/opencc", "/usr/local/bin/opencc"];
+    for (const p of candidates) {
+        try {
+            if (hs.fs.exists(p)) {
+                state.cachedOpenCCPath = p;
+                return p;
+            }
+        } catch (_) {}
+    }
+    state.cachedOpenCCPath = null;
+    return null;
+}
+
+function convertChinese(text, toSimplified) {
+    const openccPath = findOpenCC();
+    if (openccPath) {
+        return new Promise((resolve, reject) => {
+            const configFile = toSimplified ? "tw2sp.json" : "s2twp.json";
+            let stdout = "";
+            let stderr = "";
+            const task = hs.task.create(
+                openccPath,
+                ["-c", configFile],
+                (exitCode) => {
+                    if (exitCode === 0) resolve(stdout);
+                    else reject(new Error(stderr || `opencc exited with ${exitCode}`));
+                },
+                null,
+                (stream, data) => {
+                    if (stream === "stdout") stdout += data;
+                    else stderr += data;
+                }
+            );
+            task.start();
+            task.sendInput(text);
+            task.closeInput();
+        });
+    }
+
+    const script = `
+        ObjC.import("Foundation");
+        var input = ${JSON.stringify(text)};
+        var ns = $.NSString.stringWithString(input);
+        var out = ns.stringByApplyingTransformReverse("Simplified-Traditional", ${toSimplified ? "true" : "false"});
+        out ? ObjC.unwrap(out) : input;
+    `;
+    return hs.osascript.javascript(script).then((res) => {
+        if (res && res.success && typeof res.result === "string") {
+            return res.result;
+        }
+        throw new Error((res && res.raw) || "簡繁轉換失敗");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// External App Integrations (Bob, Pot, Easydict, Dictionary, Finder)
+// ---------------------------------------------------------------------------
+
+function translateWithBob(text) {
+    const escaped = escapeAppleScriptString(text);
+    const script = `tell application id "com.hezongyidev.Bob"\n  translate "${escaped}"\nend tell`;
+    hs.osascript.applescript(script).then((res) => {
+        if (!res || !res.success) {
+            showToast("無法呼叫 Bob，請確認 Bob 已安裝並允許自動化權限");
+            console.log("[PopMenu] Bob error: " + JSON.stringify(res));
+        }
+    });
+}
+
+function translateWithPot(text) {
+    const port = state.settings.potPort || 60828;
+    const url = `http://127.0.0.1:${port}/`;
+    hs.http
+        .post(url, text, { "Content-Type": "text/plain; charset=utf-8" })
+        .then((res) => {
+            if (!res || res.status >= 400) {
+                throw new Error(`HTTP ${res ? res.status : "error"}`);
+            }
+        })
+        .catch(() => {
+            hs.application.launchOrFocus("com.pot-app.desktop").then((ok) => {
+                if (ok) {
+                    hs.timer.doAfter(0.9, () => {
+                        hs.http
+                            .post(url, text, { "Content-Type": "text/plain; charset=utf-8" })
+                            .catch(() => {
+                                showToast(`無法連線 Pot（127.0.0.1:${port}），請確認 Pot 已開啟外部呼叫服務`);
+                            });
+                    });
+                } else {
+                    showToast("無法啟動 Pot");
+                }
+            });
+        });
+}
+
+function translateWithEasydict(text) {
+    const ok = hs.urlevent.openURL("easydict://query?text=" + encodeQuery(text));
+    if (!ok) showToast("無法開啟 Easydict");
+}
+
+function lookupInDictionary(text) {
+    const cleaned = text.trim();
+    if (!cleaned) return;
+    hs.urlevent.openURL("dict://" + encodeQuery(cleaned));
+}
+
+function revealInFinder(pathStr) {
+    const expanded = expandTilde(pathStr);
+    hs.task
+        .runAsync("/usr/bin/open", ["-R", expanded])
+        .catch(() => showToast("找不到路徑：" + truncateLabel(pathStr, 36)));
+}
+
+function copyAsMarkdownAction(session) {
+    const finish = (html, plain) => {
+        const md = html ? htmlToMarkdown(html) : (plain || session.text || "");
+        if (!md) {
+            showToast("沒有可轉換的文字");
+            return;
+        }
+        hs.pasteboard.writeString(md);
+        showToast("已複製為 Markdown");
+    };
+
+    if (session.html) {
+        finish(session.html, session.text);
+        return;
+    }
+
+    const targetApp = session.targetApp;
+    const beforeCount = hs.pasteboard.changeCount;
+    sendKeyToApp(["cmd"], "c", targetApp, 0.04);
+    hs.timer.doAfter(0.18, () => {
+        if (hs.pasteboard.changeCount !== beforeCount) {
+            const html = hs.pasteboard.readHTML();
+            const plain = hs.pasteboard.readString();
+            finish(html, plain);
+        } else {
+            finish(null, session.text);
+        }
+    });
+}
+
+function pastePlainTextAction(targetApp) {
+    const plain = hs.pasteboard.readString();
+    if (plain === null || plain === undefined || plain.length === 0) {
+        showToast("剪貼簿目前沒有文字");
+        return;
+    }
+    const saved = snapshotPasteboard();
+    hs.pasteboard.writeString(plain);
+    sendKeyToApp(["cmd"], "v", targetApp, 0.05);
+    hs.timer.doAfter(0.28, () => restorePasteboard(saved));
+}
+
+// ---------------------------------------------------------------------------
+// Selection Capture (AX API + Optional Clipboard Fallback)
+// ---------------------------------------------------------------------------
+
+function readSelectionViaAX() {
+    try {
+        const el = hs.ax.focusedElement();
+        if (!el) return null;
+        const text = el.attributeValue("AXSelectedText");
+        if (typeof text === "string" && text.trim().length > 0) {
+            return text;
+        }
+    } catch (_) {}
+    return null;
+}
+
+function isCursorOverChrome(pos) {
+    try {
+        if (!pos) return false;
+        const el = hs.ax.elementAtPoint(new HSPoint(pos.x, pos.y));
+        if (!el) return false;
+        const role = el.attributeValue("AXRole");
+        if (role && NON_TEXT_AX_ROLES.has(role)) return true;
+    } catch (_) {}
+    return false;
+}
+
+function captureSelection(pos, allowClipboardFallback, callback, downPos) {
+    stopTimer("fallbackPollTimer");
+    const targetApp = hs.application.frontmost();
+    const bundleID = targetApp ? targetApp.bundleID : null;
+
+    if (bundleID && (state.settings.excludedApps || []).includes(bundleID)) {
+        console.log("[PopMenu] Skipped excluded app: " + bundleID);
+        callback(null);
+        return;
+    }
+
+    const axText = readSelectionViaAX();
+    if (axText) {
+        callback({ text: axText, html: null, targetApp, pos });
+        return;
+    }
+
+    if (!allowClipboardFallback) {
+        callback(null);
+        return;
+    }
+    if (!state.settings.useClipboardFallback) {
+        console.log("[PopMenu] Clipboard fallback disabled for app: " + bundleID);
+        callback(null);
+        return;
+    }
+    if (!hs.permissions.checkEventPosting()) {
+        console.log("[PopMenu] Missing Event Posting permission; cannot use Cmd+C fallback for app: " + bundleID);
+        callback(null);
+        return;
+    }
+    if (bundleID && (state.settings.noClipboardFallbackApps || []).includes(bundleID)) {
+        console.log("[PopMenu] App in noClipboardFallbackApps: " + bundleID);
+        callback(null);
+        return;
+    }
+    const chromeCheckPos = downPos || pos;
+    if (isCursorOverChrome(chromeCheckPos)) {
+        console.log("[PopMenu] Skipped fallback: cursor started over non-text AX role in " + bundleID);
+        callback(null);
+        return;
+    }
+
+    const savedItems = snapshotPasteboard();
+    const beforeCount = hs.pasteboard.changeCount;
+    hs.eventtap.keyStroke(["cmd"], "c", targetApp || null);
+
+    // Poll every 25 ms up to 250 ms (stops immediately once pasteboard updates)
+    const maxAttempts = 10;
+    let attempts = 0;
+    const poll = () => {
+        attempts += 1;
+        if (hs.pasteboard.changeCount !== beforeCount) {
+            state.fallbackPollTimer = null;
+            const text = hs.pasteboard.readString();
+            const html = hs.pasteboard.readHTML();
+            restorePasteboard(savedItems);
+            if (typeof text === "string" && text.trim().length > 0) {
+                callback({ text, html, targetApp, pos });
+                return;
+            }
+            console.log("[PopMenu] Clipboard changed but empty/whitespace in " + bundleID);
+            callback(null);
+            return;
+        }
+        if (attempts >= maxAttempts) {
+            state.fallbackPollTimer = null;
+            console.log("[PopMenu] Clipboard fallback timed out (250 ms) in " + bundleID);
+            callback(null);
+            return;
+        }
+        state.fallbackPollTimer = hs.timer.doAfter(0.025, poll);
+    };
+    state.fallbackPollTimer = hs.timer.doAfter(0.025, poll);
+}
+
+// ---------------------------------------------------------------------------
+// Native Dropdown Menu Builder (Dynamic, Respects UI Toggles & Custom Order)
+// ---------------------------------------------------------------------------
+
+function buildSingleActionMenuItem(id, ctx) {
+    const { text, session, targetApp, detectedURL, detectedEmail, detectedPath } = ctx;
+
+    switch (id) {
+        case "openlink":
+            if (!detectedURL) return null;
+            return {
+                title: `開啟連結：${truncateLabel(detectedURL.replace(/^https?:\/\//i, ""), 26)}`,
+                icon: makeSymbolIcon("link"),
+                shortcut: "O",
+                fn: () => hs.urlevent.openURL(detectedURL),
+            };
+
+        case "openmail":
+            if (!detectedEmail) return null;
+            return {
+                title: `寄送郵件：${truncateLabel(detectedEmail, 26)}`,
+                icon: makeSymbolIcon("envelope"),
+                fn: () => hs.urlevent.openURL("mailto:" + detectedEmail),
+            };
+
+        case "revealfile":
+            if (!detectedPath) return null;
+            return {
+                title: `在 Finder 中顯示：${truncateLabel(detectedPath, 24)}`,
+                icon: makeSymbolIcon("folder"),
+                shortcut: "F",
+                fn: () => revealInFinder(detectedPath),
+            };
+
+        case "search":
+            return {
+                title: `搜尋：${truncateLabel(text, 22)}`,
+                icon: makeSymbolIcon("magnifyingglass"),
+                shortcut: "S",
+                fn: () =>
+                    hs.urlevent.openURL(
+                        (state.settings.searchEngineURL || "https://www.google.com/search?q=") +
+                            encodeQuery(text.trim())
+                    ),
+            };
+
+        case "copy":
+            return {
+                title: "複製",
+                icon: makeSymbolIcon("doc.on.doc"),
+                shortcut: "C",
+                fn: () => {
+                    hs.pasteboard.writeString(text);
+                    sendKeyToApp(["cmd"], "c", targetApp, 0.04);
+                },
+            };
+
+        case "cut":
+            return {
+                title: "剪下",
+                icon: makeSymbolIcon("scissors"),
+                shortcut: "X",
+                fn: () => sendKeyToApp(["cmd"], "x", targetApp, 0.04),
+            };
+
+        case "copy_markdown":
+            return {
+                title: "複製為 Markdown",
+                icon: makeSymbolIcon("doc.richtext"),
+                shortcut: "M",
+                fn: () => copyAsMarkdownAction(session),
+            };
+
+        case "paste":
+            return {
+                title: "貼上",
+                icon: makeSymbolIcon("doc.on.clipboard"),
+                shortcut: "V",
+                fn: () => sendKeyToApp(["cmd"], "v", targetApp, 0.04),
+            };
+
+        case "paste_plain":
+            return {
+                title: "純文字貼上",
+                icon: makeSymbolIcon("doc.plaintext"),
+                shortcut: "P",
+                fn: () => pastePlainTextAction(targetApp),
+            };
+
+        case "bob":
+            return {
+                title: "Bob 翻譯",
+                icon: makeAppIcon("com.hezongyidev.Bob", "character.bubble"),
+                shortcut: "B",
+                fn: () => translateWithBob(text),
+            };
+
+        case "pot":
+            return {
+                title: "Pot 翻譯",
+                icon: makeAppIcon("com.pot-app.desktop", "globe"),
+                shortcut: "T",
+                fn: () => translateWithPot(text),
+            };
+
+        case "easydict":
+            return {
+                title: "Easydict 翻譯",
+                icon: makeAppIcon("com.izual.Easydict", "character.book.closed"),
+                shortcut: "E",
+                fn: () => translateWithEasydict(text),
+            };
+
+        case "dictionary":
+            return {
+                title: "字典查詢",
+                icon: makeSymbolIcon("book"),
+                shortcut: "D",
+                fn: () => lookupInDictionary(text),
+            };
+
+        case "douban":
+            return {
+                title: "豆瓣搜尋",
+                icon: makeSymbolIcon("magnifyingglass.circle"),
+                fn: () =>
+                    hs.urlevent.openURL(
+                        "https://www.douban.com/search?q=" + encodeQuery(text.trim())
+                    ),
+            };
+
+        case "douban_movie":
+            return {
+                title: "豆瓣電影搜尋",
+                icon: makeSymbolIcon("film"),
+                fn: () =>
+                    hs.urlevent.openURL(
+                        "https://search.douban.com/movie/subject_search?search_text=" +
+                            encodeQuery(text.trim())
+                    ),
+            };
+
+        case "douban_book":
+            return {
+                title: "豆瓣讀書搜尋",
+                icon: makeSymbolIcon("book.closed"),
+                fn: () =>
+                    hs.urlevent.openURL(
+                        "https://search.douban.com/book/subject_search?search_text=" +
+                            encodeQuery(text.trim())
+                    ),
+            };
+
+        case "zh_convert":
+            return {
+                title: "簡繁轉換器",
+                icon: makeSymbolIcon("arrow.left.arrow.right"),
+                menu: [
+                    {
+                        title: "轉為繁體（替換選字）",
+                        fn: () => {
+                            convertChinese(text, false)
+                                .then((res) => replaceSelection(res, targetApp))
+                                .catch((err) => showToast("轉換失敗：" + err.message));
+                        },
+                    },
+                    {
+                        title: "轉為簡體（替換選字）",
+                        fn: () => {
+                            convertChinese(text, true)
+                                .then((res) => replaceSelection(res, targetApp))
+                                .catch((err) => showToast("轉換失敗：" + err.message));
+                        },
+                    },
+                    { title: "-" },
+                    {
+                        title: "轉為繁體並複製",
+                        fn: () => {
+                            convertChinese(text, false)
+                                .then((res) => {
+                                    hs.pasteboard.writeString(res);
+                                    showToast("已轉為繁體並複製");
+                                })
+                                .catch((err) => showToast("轉換失敗：" + err.message));
+                        },
+                    },
+                    {
+                        title: "轉為簡體並複製",
+                        fn: () => {
+                            convertChinese(text, true)
+                                .then((res) => {
+                                    hs.pasteboard.writeString(res);
+                                    showToast("已轉為簡體並複製");
+                                })
+                                .catch((err) => showToast("轉換失敗：" + err.message));
+                        },
+                    },
+                ],
+            };
+
+        case "case_convert":
+            return {
+                title: "大小寫轉換",
+                icon: makeSymbolIcon("textformat"),
+                menu: [
+                    {
+                        title: "大寫 (UPPERCASE)",
+                        fn: () => replaceSelection(text.toUpperCase(), targetApp),
+                    },
+                    {
+                        title: "小寫 (lowercase)",
+                        fn: () => replaceSelection(text.toLowerCase(), targetApp),
+                    },
+                    {
+                        title: "首字母大寫 (Capitalize Words)",
+                        fn: () => replaceSelection(toCapitalizeWords(text), targetApp),
+                    },
+                ],
+            };
+
+        case "word_count": {
+            const stats = computeWordStats(text);
+            return {
+                title: `字數統計：${stats.totalWords} 字（${stats.charsAll} 字元）`,
+                icon: makeSymbolIcon("number"),
+                fn: () => {
+                    const detail = `字數：${stats.totalWords}（中文 ${stats.cjkCount} / 英文詞 ${stats.latinCount}）\n字元：${stats.charsAll}（不含空白 ${stats.charsNoSpace}）\n行數：${stats.lines}`;
+                    hs.pasteboard.writeString(detail);
+                    showToast(detail, 3.0);
+                },
+            };
+        }
+
+        default:
+            return null;
+    }
+}
+
+function buildPopupMenu(session) {
+    const text = (session && session.text) || "";
+    const hasText = text.trim().length > 0;
+    const targetApp = (session && session.targetApp) || hs.application.frontmost();
+    const items = [];
+
+    if (hasText) {
+        const ctx = {
+            text,
+            session,
+            targetApp,
+            detectedURL: detectURL(text),
+            detectedEmail: detectEmail(text),
+            detectedPath: detectExistingFilePath(text),
+        };
+
+        const enabledMap = state.settings.actionEnabled || {};
+        const order = state.settings.actionOrder || [];
+        let lastGroup = null;
+
+        order.forEach((id) => {
+            if (enabledMap[id] === false) return;
+            const def = ACTION_DEF_MAP[id];
+            if (!def) return;
+
+            const item = buildSingleActionMenuItem(id, ctx);
+            if (!item) return;
+
+            if (lastGroup !== null && def.group !== lastGroup && items.length > 0) {
+                items.push({ title: "-" });
+            }
+            items.push(item);
+            lastGroup = def.group;
+        });
+
+        if (items.length === 0) {
+            items.push({ title: "（所有動作皆已停用）", disabled: true });
+        }
+
+        items.push({ title: "-" });
+        items.push({
+            title: "偏好設定…",
+            icon: makeSymbolIcon("slider.horizontal.3"),
+            fn: () => openPreferencesWindow(),
+        });
+    } else {
+        items.push({ title: "（未偵測到選取文字）", disabled: true });
+        items.push({ title: "-" });
+        items.push({
+            title: "貼上",
+            icon: makeSymbolIcon("doc.on.clipboard"),
+            shortcut: "V",
+            fn: () => sendKeyToApp(["cmd"], "v", targetApp, 0.04),
+        });
+        items.push({
+            title: "純文字貼上",
+            icon: makeSymbolIcon("doc.plaintext"),
+            shortcut: "P",
+            fn: () => pastePlainTextAction(targetApp),
+        });
+        items.push({ title: "-" });
+        items.push({
+            title: "偏好設定…",
+            icon: makeSymbolIcon("slider.horizontal.3"),
+            fn: () => openPreferencesWindow(),
+        });
+    }
+
+    return items;
+}
+
+function openPopupMenu(session) {
+    if (!state.popupMenuBar) return;
+    hideBadge();
+    state.menuOpen = true;
+    const entries = buildPopupMenu(session);
+    try {
+        state.popupMenuBar.popUpMenu(entries);
+    } catch (err) {
+        console.log("[PopMenu] popUpMenu error: " + err);
+    } finally {
+        hs.timer.doAfter(0.15, () => {
+            state.menuOpen = false;
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// High-Visibility Floating Pill Badge (Dual-Contrast Rim + Crisp Vector Icon)
+// ---------------------------------------------------------------------------
+
+function buildBadgeElements(isHover) {
+    const themeKey = state.settings.badgeTheme || "blue";
+    const theme = BADGE_THEMES[themeKey] || BADGE_THEMES.blue;
+    const iconType = state.settings.badgeIcon || "menu";
+
+    const elements = [
+        // 0: Soft dark drop halo (keeps badge clearly separated over bright/white backgrounds)
+        {
+            type: "rectangle",
+            action: "fill",
+            frame: { x: 1, y: 2.5, w: BADGE_WIDTH - 2, h: BADGE_HEIGHT - 3 },
+            roundedRectRadii: { xRadius: 9, yRadius: 9 },
+            fillColor: { red: 0, green: 0, blue: 0, alpha: 0.36 },
+        },
+        // 1: Vibrant gradient pill with crisp bright white rim (pops over dark & light text alike)
+        {
+            id: "pill",
+            type: "rectangle",
+            action: "strokeAndFill",
+            frame: { x: 2, y: 1, w: BADGE_WIDTH - 4, h: BADGE_HEIGHT - 4 },
+            roundedRectRadii: { xRadius: 8, yRadius: 8 },
+            fillGradient: "linear",
+            fillGradientAngle: 135,
+            fillGradientColors: isHover ? theme.hover : theme.normal,
+            strokeColor: theme.stroke,
+            strokeWidth: theme.strokeWidth,
+            trackMouseEnterExit: true,
+            trackMouseDown: true,
+            trackMouseUp: true,
+        },
+    ];
+
+    const white = { white: 1, alpha: 0.98 };
+    const cx = BADGE_WIDTH / 2;
+    const cy = (BADGE_HEIGHT - 2) / 2;
+
+    if (iconType === "sparkle") {
+        // Crisp 4-point star (✦)
+        elements.push({
+            type: "segments",
+            action: "fill",
+            fillColor: white,
+            closed: true,
+            coordinates: [
+                { x: cx, y: cy - 7.5 },
+                { x: cx + 2.2, y: cy - 2.2 },
+                { x: cx + 7.5, y: cy },
+                { x: cx + 2.2, y: cy + 2.2 },
+                { x: cx, y: cy + 7.5 },
+                { x: cx - 2.2, y: cy + 2.2 },
+                { x: cx - 7.5, y: cy },
+                { x: cx - 2.2, y: cy - 2.2 },
+            ],
+        });
+    } else if (iconType === "bolt") {
+        // Crisp lightning bolt (⚡)
+        elements.push({
+            type: "segments",
+            action: "fill",
+            fillColor: white,
+            closed: true,
+            coordinates: [
+                { x: cx + 1.5, y: cy - 7.2 },
+                { x: cx - 5.2, y: cy + 0.8 },
+                { x: cx - 0.5, y: cy + 0.8 },
+                { x: cx - 1.8, y: cy + 7.2 },
+                { x: cx + 5.2, y: cy - 1.0 },
+                { x: cx + 0.6, y: cy - 1.0 },
+            ],
+        });
+    } else {
+        // Default "menu": 3 crisp rounded horizontal bars (unmistakable menu trigger, never confused with text)
+        elements.push(
+            {
+                type: "rectangle",
+                action: "fill",
+                frame: { x: cx - 7.5, y: cy - 5.3, w: 15, h: 2.3 },
+                roundedRectRadii: { xRadius: 1.15, yRadius: 1.15 },
+                fillColor: white,
+            },
+            {
+                type: "rectangle",
+                action: "fill",
+                frame: { x: cx - 7.5, y: cy - 1.15, w: 12.2, h: 2.3 },
+                roundedRectRadii: { xRadius: 1.15, yRadius: 1.15 },
+                fillColor: white,
+            },
+            {
+                type: "rectangle",
+                action: "fill",
+                frame: { x: cx - 7.5, y: cy + 3.0, w: 9.2, h: 2.3 },
+                roundedRectRadii: { xRadius: 1.15, yRadius: 1.15 },
+                fillColor: white,
+            }
+        );
+    }
+
+    return elements;
+}
+
+function rebuildBadgeAppearance(isHover = false) {
+    if (!state.badgeCanvas) return;
+    try {
+        state.badgeCanvas.replaceElements(buildBadgeElements(isHover));
+    } catch (_) {}
+}
+
+function ensureBadgeCanvas() {
+    if (state.badgeCanvas) return state.badgeCanvas;
+
+    const c = hs.canvas.create({ x: 0, y: 0, w: BADGE_WIDTH, h: BADGE_HEIGHT });
+    try {
+        c.level("popUpMenu");
+    } catch (_) {
+        try {
+            c.level("floating");
+        } catch (_) {}
+    }
+    try {
+        c.behaviorList(["canJoinAllSpaces", "fullScreenAuxiliary"]);
+    } catch (_) {}
+    c.clickActivating(false);
+
+    c.appendElements(buildBadgeElements(false));
+
+    c.mouseCallback((canvas, message, id) => {
+        if (id !== "pill") return;
+
+        if (message === "mouseEnter") {
+            stopTimer("autoHideTimer");
+            rebuildBadgeAppearance(true);
+
+            stopTimer("hoverTimer");
+            const delay = Number(state.settings.hoverOpenDelay) || 0.07;
+            state.hoverTimer = hs.timer.doAfter(delay, () => {
+                state.hoverTimer = null;
+                if (state.badgeShowing && state.session) {
+                    openPopupMenu(state.session);
+                }
+            });
+        } else if (message === "mouseExit") {
+            stopTimer("hoverTimer");
+            rebuildBadgeAppearance(false);
+            scheduleBadgeAutoHide(2.2);
+        } else if (message === "mouseUp") {
+            stopTimer("hoverTimer");
+            if (state.session) {
+                openPopupMenu(state.session);
+            }
+        }
+    });
+
+    state.badgeCanvas = c;
+    return c;
+}
+
+function scheduleBadgeAutoHide(seconds) {
+    const secs = typeof seconds === "number" ? seconds : state.settings.badgeAutoHideSeconds || 4.5;
+    stopTimer("autoHideTimer");
+    state.autoHideTimer = hs.timer.doAfter(secs, () => {
+        state.autoHideTimer = null;
+        hideBadge();
+    });
+}
+
+function showBadgeNearCursor(session, autoHideOverride) {
+    if (!session || !session.text) return;
+    state.session = session;
+
+    const cursor = hs.mouse.absolutePosition();
+    const screen = hs.mouse.getCurrentScreen() || hs.screen.main() || hs.screen.primary();
+    const sf = screen ? screen.frame : { x: 0, y: 0, w: 1440, h: 900 };
+
+    let x = cursor.x + 14;
+    let y = cursor.y - BADGE_HEIGHT - 10;
+
+    if (x + BADGE_WIDTH > sf.x + sf.w - 8) {
+        x = cursor.x - BADGE_WIDTH - 14;
+    }
+    if (x < sf.x + 8) x = sf.x + 8;
+    if (y < sf.y + 8) y = cursor.y + 16;
+    if (y + BADGE_HEIGHT > sf.y + sf.h - 8) {
+        y = sf.y + sf.h - BADGE_HEIGHT - 8;
+    }
+
+    const canvas = ensureBadgeCanvas();
+    const rect = { x: Math.round(x), y: Math.round(y), w: BADGE_WIDTH, h: BADGE_HEIGHT };
+    state.badgeFrame = rect;
+
+    rebuildBadgeAppearance(false);
+    canvas.setFrame(rect);
+    canvas.show(0.1);
+    state.badgeShowing = true;
+
+    scheduleBadgeAutoHide(autoHideOverride);
+}
+
+function hideBadge() {
+    stopTimer("autoHideTimer");
+    stopTimer("hoverTimer");
+    if (state.badgeCanvas && state.badgeShowing) {
+        try {
+            state.badgeCanvas.hide(0.08);
+        } catch (_) {}
+    }
+    state.badgeShowing = false;
+    state.badgeFrame = null;
+}
+
+// ---------------------------------------------------------------------------
+// Preferences UI Window (hs.ui.window + UIWebView)
+// ---------------------------------------------------------------------------
+
+function closePreferencesWindow() {
+    if (state.prefsWebView) {
+        try {
+            state.prefsWebView.removeMessageHandler("popmenu");
+        } catch (_) {}
+        state.prefsWebView = null;
+    }
+    if (state.prefsWindow) {
+        const w = state.prefsWindow;
+        state.prefsWindow = null;
+        try {
+            w.destroy();
+        } catch (_) {}
+    }
+}
+
+function handlePrefsMessage(body) {
+    if (!body || typeof body !== "object") return { settings: state.settings };
+    const { type, payload } = body;
+
+    if (type === "toggleAction" && payload && ACTION_DEF_MAP[payload.id]) {
+        state.settings.actionEnabled[payload.id] = !!payload.enabled;
+        saveSettings();
+    } else if (type === "moveAction" && payload && ACTION_DEF_MAP[payload.id]) {
+        const order = [...state.settings.actionOrder];
+        const idx = order.indexOf(payload.id);
+        const target = idx + (payload.delta || 0);
+        if (idx >= 0 && target >= 0 && target < order.length) {
+            const [item] = order.splice(idx, 1);
+            order.splice(target, 0, item);
+            state.settings.actionOrder = order;
+            saveSettings();
+        }
+    } else if (type === "updateSetting" && payload && payload.key) {
+        const allowedKeys = new Set([
+            "enabled",
+            "useClipboardFallback",
+            "hoverOpenDelay",
+            "badgeAutoHideSeconds",
+            "badgeTheme",
+            "badgeIcon",
+            "showMenuBarIcon",
+            "potPort",
+            "excludedApps",
+        ]);
+        if (allowedKeys.has(payload.key)) {
+            state.settings[payload.key] = payload.value;
+            if (payload.key === "enabled" && !payload.value) {
+                hideBadge();
+            }
+            if (payload.key === "badgeTheme" || payload.key === "badgeIcon") {
+                rebuildBadgeAppearance(false);
+            }
+            saveSettings();
+            refreshStatusBar();
+        }
+    } else if (type === "enableAll") {
+        ACTION_DEFS.forEach((d) => {
+            state.settings.actionEnabled[d.id] = true;
+        });
+        saveSettings();
+    } else if (type === "resetDefaults") {
+        state.settings = createDefaultSettings();
+        saveSettings();
+        rebuildBadgeAppearance(false);
+        refreshStatusBar();
+    } else if (type === "previewBadge") {
+        showBadgeNearCursor(
+            { text: "範例預覽文字", html: null, targetApp: hs.application.frontmost(), pos: hs.mouse.absolutePosition() },
+            3.5
+        );
+    }
+
+    return { settings: state.settings };
+}
+
+function openPreferencesWindow() {
+    closePreferencesWindow();
+
+    const screen = hs.screen.main() || hs.screen.primary();
+    const sf = screen ? screen.frame : { x: 0, y: 0, w: 1440, h: 900 };
+    const w = 470;
+    const h = 580;
+    const x = Math.round(sf.x + (sf.w - w) / 2);
+    const y = Math.round(sf.y + (sf.h - h) / 2);
+
+    const html = buildPreferencesHTML({
+        actionDefs: ACTION_DEFS,
+        settings: state.settings,
+    });
+
+    const wv = hs.ui
+        .webview()
+        .onMessage("popmenu", (body) => handlePrefsMessage(body))
+        .loadHTML(html);
+
+    const win = hs.ui
+        .window({ x, y, w, h })
+        .titled(true)
+        .windowTitle("PopMenu 偏好設定")
+        .closable(true)
+        .miniaturizable(true)
+        .allowResize(true)
+        .allowKeyboardFocus(true)
+        .level("floating")
+        .webview(wv)
+        .onHide(() => {
+            closePreferencesWindow();
+        })
+        .show();
+
+    state.prefsWebView = wv;
+    state.prefsWindow = win;
+
+    // Bring Hammerspoon 2 forward so search box and controls can be clicked/typed immediately
+    try {
+        const hsApp = hs.application.matchingBundleID("net.tenshu.Hammerspoon-2");
+        if (hsApp) hsApp.activate();
+    } catch (_) {}
+}
+
+// ---------------------------------------------------------------------------
+// Event Tap & Menu Bar Status Controller
+// ---------------------------------------------------------------------------
+
+function hasNonShiftModifier(flags) {
+    if (!Array.isArray(flags)) return false;
+    return flags.some((f) => f === "cmd" || f === "ctrl" || f === "alt");
+}
+
+function startEventWatcher() {
+    const ET = hs.eventtap.eventTypes;
+    const types = [
+        ET.leftMouseDown,
+        ET.leftMouseDragged,
+        ET.leftMouseUp,
+        ET.rightMouseDown,
+        ET.scrollWheel,
+        ET.keyDown,
+    ].filter((v) => typeof v === "number");
+
+    state.eventTap = hs.eventtap.addWatcher(
+        types,
+        (event) => {
+            const code = event.code;
+
+            if (code === ET.keyDown || code === ET.scrollWheel || code === ET.rightMouseDown) {
+                stopTimer("fallbackPollTimer");
+                if (state.badgeShowing) hideBadge();
+                return;
+            }
+
+            if (code === ET.leftMouseDown) {
+                const pos = event.location;
+                if (state.badgeShowing && isPointInRect(pos, state.badgeFrame, 4)) {
+                    state.downPos = null;
+                    state.didDrag = false;
+                    return;
+                }
+
+                if (state.badgeShowing) hideBadge();
+                stopTimer("captureTimer");
+                stopTimer("fallbackPollTimer");
+
+                const now = hs.timer.secondsSinceEpoch();
+                const dblInterval = (hs.eventtap.doubleClickInterval() || 0.5) + 0.08;
+                if (
+                    state.lastClickPos &&
+                    now - state.lastClickTime <= dblInterval &&
+                    dist(pos, state.lastClickPos) < 10
+                ) {
+                    state.clickCount += 1;
+                } else {
+                    state.clickCount = 1;
+                }
+                state.lastClickTime = now;
+                state.lastClickPos = pos;
+                state.downPos = pos;
+                state.didDrag = false;
+                return;
+            }
+
+            if (code === ET.leftMouseDragged) {
+                if (state.downPos && !state.didDrag) {
+                    const threshold = state.settings.dragThresholdPx || 4;
+                    if (dist(state.downPos, event.location) >= threshold) {
+                        state.didDrag = true;
+                    }
+                }
+                return;
+            }
+
+            if (code === ET.leftMouseUp) {
+                if (!state.settings.enabled || state.menuOpen || !state.downPos) {
+                    state.downPos = null;
+                    state.didDrag = false;
+                    return;
+                }
+
+                const flags = event.flags || [];
+                const downPos = state.downPos;
+                const upPos = event.location;
+                const threshold = state.settings.dragThresholdPx || 4;
+                const dragDist = dist(downPos, upPos);
+                const isShiftSelect = flags.includes("shift") && !hasNonShiftModifier(flags);
+                const isSelectionGesture =
+                    (state.didDrag || dragDist >= threshold || state.clickCount >= 2 || isShiftSelect) &&
+                    !hasNonShiftModifier(flags);
+
+                state.downPos = null;
+                state.didDrag = false;
+
+                if (!isSelectionGesture) return;
+
+                stopTimer("captureTimer");
+                stopTimer("fallbackPollTimer");
+                state.captureTimer = hs.timer.doAfter(0.11, () => {
+                    state.captureTimer = null;
+                    if (!state.settings.enabled || state.menuOpen) return;
+                    captureSelection(upPos, true, (session) => {
+                        if (session && !state.menuOpen) {
+                            showBadgeNearCursor(session);
+                        }
+                    }, downPos);
+                });
+            }
+        },
+        true // listenOnly = true
+    );
+
+    if (state.eventTap) {
+        state.eventTap.start();
+    } else {
+        console.log("[PopMenu] Failed to create event tap. Check Accessibility permission.");
+    }
+}
+
+function refreshStatusBar() {
+    if (!state.statusMenuBar) return;
+    if (state.settings.showMenuBarIcon === false) {
+        state.statusMenuBar.hide();
+        return;
+    }
+    state.statusMenuBar.show();
+    const isOn = !!state.settings.enabled;
+    const icon = makeSymbolIcon(isOn ? "ellipsis.bubble" : "pause.circle", 17);
+    if (icon) {
+        state.statusMenuBar.setIcon(icon);
+        state.statusMenuBar.title = "";
+    } else {
+        state.statusMenuBar.setIcon(null);
+        state.statusMenuBar.title = isOn ? "≡" : "⏸";
+    }
+    state.statusMenuBar.setTooltip(
+        isOn ? "PopMenu（劃詞浮動選單：已啟用）" : "PopMenu（劃詞浮動選單：已暫停）"
+    );
+}
+
+function buildQuickToggleSubmenu() {
+    const enabledMap = state.settings.actionEnabled || {};
+    const order = state.settings.actionOrder || [];
+    const items = order
+        .map((id) => ACTION_DEF_MAP[id])
+        .filter(Boolean)
+        .map((def) => ({
+            title: def.label,
+            checked: enabledMap[def.id] !== false,
+            fn: () => {
+                state.settings.actionEnabled[def.id] = !(enabledMap[def.id] !== false);
+                saveSettings();
+                showToast(
+                    (state.settings.actionEnabled[def.id] ? "已開啟：" : "已停用：") + def.label,
+                    1.1
+                );
+            },
+        }));
+
+    items.push({ title: "-" });
+    items.push({
+        title: "開啟全部動作",
+        fn: () => {
+            ACTION_DEFS.forEach((d) => {
+                state.settings.actionEnabled[d.id] = true;
+            });
+            saveSettings();
+            showToast("已開啟全部動作");
+        },
+    });
+    return items;
+}
+
+function setupStatusMenuBar() {
+    state.statusMenuBar = hs.menubar.create(false);
+    refreshStatusBar();
+    state.statusMenuBar.setMenu(() => [
+        {
+            title: "偏好設定視窗…",
+            icon: makeSymbolIcon("slider.horizontal.3"),
+            fn: () => openPreferencesWindow(),
+        },
+        {
+            title: "快速開關動作",
+            icon: makeSymbolIcon("checklist"),
+            menu: buildQuickToggleSubmenu(),
+        },
+        { title: "-" },
+        {
+            title: "啟用劃詞浮動按鈕",
+            checked: !!state.settings.enabled,
+            fn: () => {
+                state.settings.enabled = !state.settings.enabled;
+                if (!state.settings.enabled) hideBadge();
+                saveSettings();
+                refreshStatusBar();
+            },
+        },
+        {
+            title: "剪貼簿備援讀取（適用瀏覽器／Electron）",
+            checked: !!state.settings.useClipboardFallback,
+            fn: () => {
+                state.settings.useClipboardFallback = !state.settings.useClipboardFallback;
+                saveSettings();
+            },
+        },
+        { title: "-" },
+        {
+            title: "預覽浮動按鈕樣式",
+            icon: makeSymbolIcon("eye"),
+            fn: () => {
+                showBadgeNearCursor(
+                    {
+                        text: "範例預覽文字",
+                        html: null,
+                        targetApp: hs.application.frontmost(),
+                        pos: hs.mouse.absolutePosition(),
+                    },
+                    3.5
+                );
+            },
+        },
+        {
+            title: "立即開啟動作選單（快捷鍵 ⌥⇧P）",
+            fn: () => triggerMenuViaHotkey(),
+        },
+        { title: "-" },
+        {
+            title: "重新載入 Hammerspoon 2 設定",
+            fn: () => hs.reload(),
+        },
+    ]);
+}
+
+function triggerMenuViaHotkey() {
+    hideBadge();
+    const pos = hs.mouse.absolutePosition();
+    captureSelection(pos, true, (session) => {
+        openPopupMenu(
+            session || {
+                text: "",
+                html: null,
+                targetApp: hs.application.frontmost(),
+                pos,
+            }
+        );
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle
+// ---------------------------------------------------------------------------
+
+function checkRequiredPermissions() {
+    const hasAX = hs.permissions.checkAccessibility();
+    const hasPost = hs.permissions.checkEventPosting();
+    if (!hasAX) {
+        hs.notify.show(
+            "PopMenu 需要輔助使用權限",
+            "請在「系統設定 → 隱私權與安全性 → 輔助使用」開啟 Hammerspoon 2。"
+        );
+        hs.permissions.requestAccessibility();
+    } else if (!hasPost) {
+        hs.notify.show(
+            "PopMenu 需要事件輸入權限",
+            "請允許 Hammerspoon 2 傳送按鍵事件，並重啟 Hammerspoon 2 以啟用複製／貼上與替換功能。"
+        );
+        hs.permissions.requestEventPosting();
+    }
+}
+
+function toggleEnabled() {
+    state.settings.enabled = !state.settings.enabled;
+    if (!state.settings.enabled) hideBadge();
+    saveSettings();
+    refreshStatusBar();
+    showToast(state.settings.enabled ? "已啟用 PopMenu 劃詞浮動按鈕" : "已暫停 PopMenu 劃詞浮動按鈕", 1.2);
+}
+
+function init() {
+    state.settings = loadSettings();
+    return spoon;
+}
+
+function start() {
+    stop();
+    state.settings = loadSettings();
+    checkRequiredPermissions();
+
+    state.popupMenuBar = hs.menubar.create(true);
+
+    setupStatusMenuBar();
+    startEventWatcher();
+
+    state.hotkey = hs.hotkey.bind(
+        state.settings.hotkeyMods || ["alt", "shift"],
+        state.settings.hotkeyKey || "p",
+        () => triggerMenuViaHotkey()
+    );
+
+    state.appListener = () => {
+        if (state.badgeShowing) hideBadge();
+    };
+    try {
+        hs.application.on("didActivate", state.appListener);
+    } catch (_) {}
+
+    console.log("[PopMenu] Started with UI Preferences & High-Contrast Badge");
+    return spoon;
+}
+
+function shutdown() {
+    stop();
+}
+
+function stop() {
+    hideBadge();
+    closePreferencesWindow();
+    stopTimer("captureTimer");
+    stopTimer("fallbackPollTimer");
+
+    if (state.eventTap) {
+        try {
+            hs.eventtap.removeWatcher(state.eventTap);
+        } catch (_) {}
+        state.eventTap = null;
+    }
+    if (state.hotkey) {
+        try {
+            state.hotkey.disable();
+        } catch (_) {}
+        state.hotkey = null;
+    }
+    if (state.appListener) {
+        try {
+            hs.application.off("didActivate", state.appListener);
+        } catch (_) {}
+        state.appListener = null;
+    }
+    if (state.badgeCanvas) {
+        try {
+            state.badgeCanvas.destroy();
+        } catch (_) {}
+        state.badgeCanvas = null;
+    }
+    if (state.popupMenuBar) {
+        try {
+            state.popupMenuBar.destroy();
+        } catch (_) {}
+        state.popupMenuBar = null;
+    }
+    if (state.statusMenuBar) {
+        try {
+            state.statusMenuBar.destroy();
+        } catch (_) {}
+        state.statusMenuBar = null;
+    }
+}
+
+const spoon = {
+    init,
+    start,
+    stop,
+    shutdown,
+    openPreferencesWindow,
+    triggerMenuViaHotkey,
+    toggleEnabled,
+    defaultHotkeys: {
+        openMenu: [["alt", "shift"], "p"],
+    },
+    bindings: {
+        openMenu: {
+            pressed: () => triggerMenuViaHotkey(),
+            message: "開啟 PopMenu 動作選單",
+        },
+        openPreferences: {
+            pressed: () => openPreferencesWindow(),
+            message: "開啟 PopMenu 偏好設定",
+        },
+        toggleEnabled: {
+            pressed: () => toggleEnabled(),
+            message: "啟用／暫停 PopMenu 劃詞浮動按鈕",
+        },
+    },
+};
+
+module.exports = spoon;
