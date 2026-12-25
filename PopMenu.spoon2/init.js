@@ -6,6 +6,20 @@
 const { buildPreferencesHTML } = require("./prefs");
 
 const STORAGE_KEY = "popmenu.settings.v1";
+const UPDATE_CHECK_STORAGE_KEY = "popmenu.lastUpdateCheckAt";
+const UPDATE_CHECK_INTERVAL_SEC = 24 * 60 * 60;
+const UPDATE_CHECK_DELAY_SEC = 10;
+
+let SPOON_META = {
+    version: "1.0.0",
+    homepage: "https://github.com/cowcfj/PopMenu.spoon2",
+};
+try {
+    const loadedMeta = require("./spoon.json");
+    if (loadedMeta && typeof loadedMeta === "object") {
+        SPOON_META = { ...SPOON_META, ...loadedMeta };
+    }
+} catch (_) {}
 
 // Master action registry (all toggleable & reorderable from the Preferences UI)
 const ACTION_DEFS = [
@@ -58,6 +72,7 @@ function createDefaultSettings() {
         badgeIcon: "menu",        // "menu" | "sparkle" | "bolt"
         showMenuBarIcon: true,    // Whether to show PopMenu icon in the macOS menu bar
         zhConverterEngine: "auto", // "auto" | "opencc" | "macos"
+        updateCheckMode: "manual", // "manual" | "auto" (auto only notifies, never overwrites)
         dragThresholdPx: 4,
         hotkeyMods: ["alt", "shift"],
         hotkeyKey: "p",
@@ -121,6 +136,10 @@ function loadSettings() {
 
     if (!["auto", "opencc", "macos"].includes(merged.zhConverterEngine)) {
         merged.zhConverterEngine = "auto";
+    }
+
+    if (!["manual", "auto"].includes(merged.updateCheckMode)) {
+        merged.updateCheckMode = "manual";
     }
 
     return merged;
@@ -218,6 +237,7 @@ const state = {
     hoverTimer: null,
     captureTimer: null,
     fallbackPollTimer: null,
+    updateCheckTimer: null,
     popupMenuBar: null,
     statusMenuBar: null,
     prefsWindow: null,
@@ -1456,6 +1476,7 @@ function handlePrefsMessage(body) {
             "badgeIcon",
             "showMenuBarIcon",
             "zhConverterEngine",
+            "updateCheckMode",
             "potPort",
             "excludedApps",
         ]);
@@ -1463,6 +1484,12 @@ function handlePrefsMessage(body) {
             if (
                 payload.key === "zhConverterEngine" &&
                 !["auto", "opencc", "macos"].includes(payload.value)
+            ) {
+                return { settings: state.settings };
+            }
+            if (
+                payload.key === "updateCheckMode" &&
+                !["manual", "auto"].includes(payload.value)
             ) {
                 return { settings: state.settings };
             }
@@ -1491,6 +1518,8 @@ function handlePrefsMessage(body) {
             { text: "範例預覽文字", html: null, targetApp: hs.application.frontmost(), pos: hs.mouse.absolutePosition() },
             3.5
         );
+    } else if (type === "checkUpdateNow") {
+        checkForUpdates();
     }
 
     return { settings: state.settings };
@@ -1510,6 +1539,7 @@ function openPreferencesWindow() {
         actionDefs: ACTION_DEFS,
         settings: state.settings,
         openccPath: findOpenCC(),
+        currentVersion: SPOON_META.version || "",
     });
 
     const wv = hs.ui
@@ -1712,6 +1742,72 @@ function buildQuickToggleSubmenu() {
     return items;
 }
 
+function compareVersions(a, b) {
+    const normalize = (v) =>
+        String(v || "")
+            .trim()
+            .replace(/^v/i, "")
+            .split("-")[0]
+            .split(".")
+            .map((n) => parseInt(n, 10) || 0);
+    const pa = normalize(a);
+    const pb = normalize(b);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+        const na = pa[i] || 0;
+        const nb = pb[i] || 0;
+        if (na > nb) return 1;
+        if (na < nb) return -1;
+    }
+    return 0;
+}
+
+function getGitHubRepoSlug() {
+    const match = String(SPOON_META.homepage || "").match(/github\.com\/([^/]+\/[^/#?]+)/i);
+    return match ? match[1].replace(/\.git$/i, "") : "cowcfj/PopMenu.spoon2";
+}
+
+function checkForUpdatesSilently() {
+    if (state.settings.updateCheckMode !== "auto") return;
+    if (!hs.http || typeof hs.http.get !== "function") return;
+
+    const now = hs.timer.secondsSinceEpoch();
+    let lastChecked = 0;
+    try {
+        lastChecked = Number(hs.userdefaults.get(UPDATE_CHECK_STORAGE_KEY)) || 0;
+    } catch (_) {}
+
+    if (lastChecked > 0 && now - lastChecked < UPDATE_CHECK_INTERVAL_SEC) {
+        return;
+    }
+
+    try {
+        hs.userdefaults.set(UPDATE_CHECK_STORAGE_KEY, now);
+    } catch (_) {}
+
+    const repo = getGitHubRepoSlug();
+    const url = `https://api.github.com/repos/${repo}/releases/latest`;
+    hs.http
+        .get(url, {
+            Accept: "application/vnd.github+json",
+            "User-Agent": "PopMenu.spoon2",
+        })
+        .then((res) => {
+            if (!res || res.status !== 200 || !res.body) return;
+            const data = JSON.parse(res.body);
+            const latestTag = data && data.tag_name ? String(data.tag_name).trim() : "";
+            if (!latestTag) return;
+            const currentVer = String(SPOON_META.version || "").trim();
+            if (currentVer && compareVersions(latestTag, currentVer) > 0) {
+                hs.notify.show(
+                    `PopMenu 發現新版本 ${latestTag}`,
+                    `目前版本 v${currentVer}；可從選單列或偏好設定點選「檢查更新…」進行更新。`
+                );
+            }
+        })
+        .catch(() => {});
+}
+
 function checkForUpdates() {
     if (!hs.spoons || typeof hs.spoons.update !== "function") {
         showToast("目前版本的 Hammerspoon 2 不支援自動更新 API", 2.5);
@@ -1883,6 +1979,13 @@ function start() {
         hs.application.on("didActivate", state.appListener);
     } catch (_) {}
 
+    if (state.settings.updateCheckMode === "auto") {
+        state.updateCheckTimer = hs.timer.doAfter(UPDATE_CHECK_DELAY_SEC, () => {
+            state.updateCheckTimer = null;
+            checkForUpdatesSilently();
+        });
+    }
+
     console.log("[PopMenu] Started with UI Preferences & High-Contrast Badge");
     return spoon;
 }
@@ -1896,6 +1999,7 @@ function stop() {
     closePreferencesWindow();
     stopTimer("captureTimer");
     stopTimer("fallbackPollTimer");
+    stopTimer("updateCheckTimer");
 
     if (state.eventTap) {
         try {

@@ -337,6 +337,27 @@ function buildPreferencesHTML(initialPayload) {
           <button class="btn" id="addExcludedBtn">加入</button>
         </div>
       </div>
+
+      <div class="section-title">更新</div>
+      <div class="card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">檢查更新方式</div>
+            <div class="setting-sub">自動模式每日最多靜默檢查一次，有新版僅通知、不自動覆蓋檔案</div>
+          </div>
+          <div class="choice-group" id="updateModeChoices">
+            <button class="choice-pill" data-mode="manual">手動檢查</button>
+            <button class="choice-pill" data-mode="auto">自動檢查</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">立即檢查更新</div>
+            <div class="setting-sub" id="currentVersionLabel">檢查 GitHub 是否有最新版本</div>
+          </div>
+          <button class="btn" id="checkUpdateBtn">檢查更新…</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -474,6 +495,15 @@ function buildPreferencesHTML(initialPayload) {
         : "未偵測到 OpenCC（自動模式將使用 macOS 原生）";
     }
 
+    const updateMode = settings.updateCheckMode === "auto" ? "auto" : "manual";
+    document.querySelectorAll("#updateModeChoices .choice-pill").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.mode === updateMode);
+    });
+    const versionEl = document.getElementById("currentVersionLabel");
+    if (versionEl && INITIAL.currentVersion) {
+      versionEl.textContent = "目前版本 v" + INITIAL.currentVersion;
+    }
+
     document.getElementById("optEnabled").checked = !!settings.enabled;
     document.getElementById("optFallback").checked = !!settings.useClipboardFallback;
     document.getElementById("optShowMenuBarIcon").checked = settings.showMenuBarIcon !== false;
@@ -551,6 +581,17 @@ function buildPreferencesHTML(initialPayload) {
   });
   document.getElementById("previewBadgeBtn").addEventListener("click", () => {
     send("previewBadge", {});
+  });
+  document.querySelectorAll("#updateModeChoices .choice-pill").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      await send("updateSetting", { key: "updateCheckMode", value: btn.dataset.mode });
+      renderGeneral();
+      flashStatus(btn.dataset.mode === "auto" ? "已切換為自動檢查更新（僅通知）" : "已切換為手動檢查更新");
+    });
+  });
+  document.getElementById("checkUpdateBtn").addEventListener("click", () => {
+    send("checkUpdateNow", {});
+    flashStatus("已開始檢查更新…");
   });
 
   // General toggles & sliders
