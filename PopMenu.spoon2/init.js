@@ -1712,6 +1712,38 @@ function buildQuickToggleSubmenu() {
     return items;
 }
 
+function checkForUpdates() {
+    if (!hs.spoons || typeof hs.spoons.update !== "function") {
+        showToast("目前版本的 Hammerspoon 2 不支援自動更新 API", 2.5);
+        return;
+    }
+    if (hs.spoons.isUpdating) {
+        showToast("正在更新中，請稍候…", 1.8);
+        return;
+    }
+    showToast("正在檢查 PopMenu 更新…", 1.5);
+    hs.spoons
+        .update("PopMenu")
+        .then((updated) => {
+            if (updated) {
+                hs.notify.show(
+                    "PopMenu 已有新版本下載完成",
+                    "請點選「重新載入 Hammerspoon 2 設定」以套用新版。"
+                );
+            } else {
+                showToast("PopMenu 已是最新版本", 2.0);
+            }
+        })
+        .catch((err) => {
+            const msg = String((err && (err.code || err.message)) || err || "");
+            if (msg.includes("ENOTINSTALLED") || msg.includes("ENOSOURCE")) {
+                showToast("本機開發模式無法透過 GitHub 更新，請改用 git pull", 3.0);
+            } else {
+                showToast("檢查更新失敗：" + truncateLabel(msg, 48), 3.0);
+            }
+        });
+}
+
 function setupStatusMenuBar() {
     state.statusMenuBar = hs.menubar.create(false);
     refreshStatusBar();
@@ -1766,6 +1798,11 @@ function setupStatusMenuBar() {
             fn: () => triggerMenuViaHotkey(),
         },
         { title: "-" },
+        {
+            title: "檢查更新…",
+            icon: makeSymbolIcon("arrow.triangle.2.circlepath"),
+            fn: () => checkForUpdates(),
+        },
         {
             title: "重新載入 Hammerspoon 2 設定",
             fn: () => hs.reload(),

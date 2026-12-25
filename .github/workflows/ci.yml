@@ -18,4 +18,14 @@ jobs:
           node --check PopMenu.spoon2/init.js
           node --check PopMenu.spoon2/prefs.js
       - name: Validate spoon.json
-        run: node -e "JSON.parse(require('fs').readFileSync('PopMenu.spoon2/spoon.json', 'utf8'))"
+        run: |
+          node -e '
+            const fs = require("fs");
+            const data = JSON.parse(fs.readFileSync("PopMenu.spoon2/spoon.json", "utf8"));
+            const required = ["name", "author", "version", "description"];
+            const missing = required.filter((k) => typeof data[k] !== "string" || !data[k].trim());
+            if (missing.length) throw new Error("Missing spoon.json fields: " + missing.join(", "));
+            if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(data.version)) {
+              throw new Error("Invalid semver version in spoon.json: " + data.version);
+            }
+          '

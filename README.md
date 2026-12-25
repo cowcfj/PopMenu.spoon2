@@ -33,6 +33,47 @@ hs.spoons.use("PopMenu", {
 
 存檔後點選 Hammerspoon 2 選單列的 **Reload Config**，並依提示授權「輔助使用」與「事件輸入」權限即可使用。
 
+### 鎖定特定版本（選配）
+
+若希望固定使用某個 Release 版本（避免自動跳版），可加上 `ref`：
+
+```js
+hs.spoons.use("PopMenu", {
+    source: "cowcfj/PopMenu.spoon2",
+    ref: "v1.0.0",
+    start: true,
+});
+```
+
+### 更新方式
+
+> `hs.spoons.use()` 只會在首次安裝時下載，**不會**自動更新已安裝的 Spoon。
+
+- **從選單列更新（推薦）**：點選選單列的 PopMenu 圖示 → **檢查更新…**；若有新版下載完成，再點選 **重新載入 Hammerspoon 2 設定** 套用。
+- **從 Console / 腳本更新**：
+
+```js
+// 更新 PopMenu
+hs.spoons.update("PopMenu").then(updated => {
+    console.log(updated ? "已更新，請 Reload Config" : "已是最新版本");
+});
+
+// 或一次更新所有已安裝的 Spoon
+hs.spoons.updateAll();
+```
+
+- **升級已鎖定版本（`ref`）的安裝**：`update()` 不會覆蓋 pinned tag，需改用 `force: true`：
+
+```js
+hs.spoons.install("PopMenu", {
+    source: "cowcfj/PopMenu.spoon2",
+    ref: "v1.1.0",
+    force: true,
+});
+```
+
+- 若使用下方的 `path` 本機開發模式載入，請直接用 `git pull` 更新，`hs.spoons.update()` 不適用。
+
 ### 本機開發載入
 
 ```js
