@@ -93,18 +93,38 @@ function createDefaultSettings() {
     };
 }
 
-function loadSettings() {
+function mergeSettings(saved) {
     const defaults = createDefaultSettings();
-    let saved = null;
-    try {
-        saved = hs.userdefaults.get(STORAGE_KEY);
-    } catch (_) {}
-
-    if (!saved || typeof saved !== "object") {
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
         return defaults;
     }
 
     const merged = { ...defaults, ...saved };
+
+    // Basic type guards for imported JSON
+    if (typeof merged.enabled !== "boolean") merged.enabled = defaults.enabled;
+    if (typeof merged.useClipboardFallback !== "boolean") {
+        merged.useClipboardFallback = defaults.useClipboardFallback;
+    }
+    if (typeof merged.showMenuBarIcon !== "boolean") {
+        merged.showMenuBarIcon = defaults.showMenuBarIcon;
+    }
+    if (!["blue", "amber", "noir"].includes(merged.badgeTheme)) {
+        merged.badgeTheme = defaults.badgeTheme;
+    }
+    if (!["menu", "sparkle", "bolt"].includes(merged.badgeIcon)) {
+        merged.badgeIcon = defaults.badgeIcon;
+    }
+    const hoverDelay = Number(merged.hoverOpenDelay);
+    merged.hoverOpenDelay = Number.isFinite(hoverDelay) && hoverDelay >= 0
+        ? hoverDelay
+        : defaults.hoverOpenDelay;
+    const autoHide = Number(merged.badgeAutoHideSeconds);
+    merged.badgeAutoHideSeconds = Number.isFinite(autoHide) && autoHide > 0
+        ? autoHide
+        : defaults.badgeAutoHideSeconds;
+    const potPort = parseInt(merged.potPort, 10);
+    merged.potPort = potPort > 0 && potPort < 65536 ? potPort : defaults.potPort;
 
     // Reconcile actionEnabled with current ACTION_DEFS
     const nextEnabled = { ...defaults.actionEnabled };
@@ -143,6 +163,15 @@ function loadSettings() {
     }
 
     return merged;
+}
+
+function loadSettings() {
+    let saved = null;
+    try {
+        saved = hs.userdefaults.get(STORAGE_KEY);
+    } catch (_) {}
+
+    return mergeSettings(saved);
 }
 
 function saveSettings() {
@@ -1449,6 +1478,177 @@ function closePreferencesWindow() {
     }
 }
 
+function writeTextFileUTF8(filePath, content) {
+    const script = `
+        ObjC.import("Foundation");
+        const path = ${JSON.stringify(filePath)};
+        const text = ${JSON.stringify(content)};
+        const nsStr = $.NSString.stringWithString(text);
+        nsStr.writeToFileAtomicallyEncodingError(path, true, $.NSUTF8StringEncoding, null);
+    `;
+    return hs.osascript.javascript(script).then((res) => !!(res && res.success && res.result));
+}
+
+function readTextFileUTF8(filePath) {
+    const script = `
+        ObjC.import("Foundation");
+        const path = ${JSON.stringify(filePath)};
+        const nsStr = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
+        nsStr ? ObjC.unwrap(nsStr) : null;
+    `;
+    return hs.osascript.javascript(script).then((res) =>
+        res && res.success && typeof res.result === "string" ? res.result : null
+    );
+}
+
+function setPrefsWindowLevel(level) {
+    try {
+        if (state.prefsWindow && typeof state.prefsWindow.level === "function") {
+            state.prefsWindow.level(level);
+        }
+    } catch (_) {}
+}
+
+function reactivateHammerspoon() {
+    try {
+        const hsApp = hs.application.matchingBundleID("net.tenshu.Hammerspoon-2");
+        if (hsApp) hsApp.activate();
+    } catch (_) {}
+}
+
+function runAppleScriptSubprocess(script) {
+    return new Promise((resolve) => {
+        let stdout = "";
+        let stderr = "";
+        try {
+            const task = hs.task.create(
+                "/usr/bin/osascript",
+                ["-e", script],
+                (exitCode) => {
+                    resolve({
+                        success: exitCode === 0,
+                        result: stdout.trim(),
+                        error: stderr.trim() || (exitCode === 0 ? "" : `exit ${exitCode}`),
+                    });
+                },
+                null,
+                (stream, data) => {
+                    if (stream === "stdout") stdout += data;
+                    else stderr += data;
+                }
+            );
+            task.start();
+        } catch (err) {
+            resolve({ success: false, result: "", error: String(err) });
+        }
+    });
+}
+
+function exportSettingsToFile() {
+    const script = `
+        activate
+        try
+            set f to choose file name with prompt "匯出 PopMenu 偏好設定" default name "popmenu-settings.json"
+            return POSIX path of f
+        on error number -128
+            return ""
+        end try
+    `;
+    setPrefsWindowLevel("normal");
+    return runAppleScriptSubprocess(script)
+        .then((res) => {
+            if (!res || !res.success) {
+                const detail = res && res.error ? res.error : "unknown error";
+                console.log("[PopMenu] exportSettings dialog failed: " + detail);
+                return {
+                    ok: false,
+                    error: "無法開啟儲存對話框：" + truncateLabel(detail, 48),
+                    settings: state.settings,
+                };
+            }
+            const filePath = String(res.result || "").trim();
+            if (!filePath) {
+                return { ok: false, canceled: true, settings: state.settings };
+            }
+            const json = JSON.stringify(state.settings, null, 2);
+            return writeTextFileUTF8(filePath, json).then((written) => {
+                if (!written) {
+                    return { ok: false, error: "寫入檔案失敗", settings: state.settings };
+                }
+                const fileName = filePath.split("/").pop() || filePath;
+                return { ok: true, path: filePath, fileName, settings: state.settings };
+            });
+        })
+        .catch((err) => ({ ok: false, error: "匯出失敗：" + err, settings: state.settings }))
+        .finally(() => {
+            setPrefsWindowLevel("floating");
+            reactivateHammerspoon();
+        });
+}
+
+function importSettingsFromFile() {
+    const script = `
+        activate
+        try
+            set f to choose file with prompt "選擇要匯入的 PopMenu 設定檔（JSON）" of type {"public.json", "json", "public.plain-text"}
+            return POSIX path of f
+        on error number -128
+            return ""
+        end try
+    `;
+    setPrefsWindowLevel("normal");
+    return runAppleScriptSubprocess(script)
+        .then((res) => {
+            if (!res || !res.success) {
+                const detail = res && res.error ? res.error : "unknown error";
+                console.log("[PopMenu] importSettings dialog failed: " + detail);
+                return {
+                    ok: false,
+                    error: "無法開啟選檔對話框：" + truncateLabel(detail, 48),
+                    settings: state.settings,
+                };
+            }
+            const filePath = String(res.result || "").trim();
+            if (!filePath) {
+                return { ok: false, canceled: true, settings: state.settings };
+            }
+            return readTextFileUTF8(filePath).then((raw) => {
+                if (raw === null) {
+                    return { ok: false, error: "讀取檔案失敗", settings: state.settings };
+                }
+                if (!raw.trim()) {
+                    return { ok: false, error: "設定檔是空的", settings: state.settings };
+                }
+                let parsed;
+                try {
+                    parsed = JSON.parse(raw);
+                } catch (_) {
+                    return { ok: false, error: "檔案不是有效的 JSON 格式", settings: state.settings };
+                }
+                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                    return { ok: false, error: "設定檔內容不是有效的 JSON 物件", settings: state.settings };
+                }
+                const knownKeys = new Set(Object.keys(createDefaultSettings()));
+                const hasKnownKey = Object.keys(parsed).some((k) => knownKeys.has(k));
+                if (!hasKnownKey) {
+                    return { ok: false, error: "找不到可識別的 PopMenu 設定欄位", settings: state.settings };
+                }
+                state.settings = mergeSettings(parsed);
+                saveSettings();
+                if (!state.settings.enabled) hideBadge();
+                rebuildBadgeAppearance(false);
+                refreshStatusBar();
+                const fileName = filePath.split("/").pop() || filePath;
+                return { ok: true, path: filePath, fileName, settings: state.settings };
+            });
+        })
+        .catch((err) => ({ ok: false, error: "匯入失敗：" + err, settings: state.settings }))
+        .finally(() => {
+            setPrefsWindowLevel("floating");
+            reactivateHammerspoon();
+        });
+}
+
 function handlePrefsMessage(body) {
     if (!body || typeof body !== "object") return { settings: state.settings };
     const { type, payload } = body;
@@ -1513,6 +1713,10 @@ function handlePrefsMessage(body) {
         saveSettings();
         rebuildBadgeAppearance(false);
         refreshStatusBar();
+    } else if (type === "exportSettings") {
+        return exportSettingsToFile();
+    } else if (type === "importSettings") {
+        return importSettingsFromFile();
     } else if (type === "previewBadge") {
         showBadgeNearCursor(
             { text: "範例預覽文字", html: null, targetApp: hs.application.frontmost(), pos: hs.mouse.absolutePosition() },

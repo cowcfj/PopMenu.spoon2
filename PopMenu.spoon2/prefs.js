@@ -207,8 +207,11 @@ function buildPreferencesHTML(initialPayload) {
     padding: 5px 11px; border-radius: 7px; font-size: 12px; font-weight: 500; cursor: pointer;
   }
   .btn:hover { background: var(--card-hover); }
+  .btn:disabled { opacity: 0.55; cursor: wait; }
   .btn-primary { background: var(--accent); border-color: transparent; color: #fff; }
   .btn-primary:hover { filter: brightness(1.08); background: var(--accent); }
+  .btn-danger { background: var(--danger); border-color: transparent; color: #fff; }
+  .btn-danger:hover { filter: brightness(1.08); background: var(--danger); }
   .empty { text-align: center; padding: 28px 12px; color: var(--muted); }
 </style>
 </head>
@@ -335,6 +338,20 @@ function buildPreferencesHTML(initialPayload) {
         <div class="setting-row" style="border-top: 1px solid var(--border);">
           <input class="text-input" id="newExcludedInput" type="text" placeholder="輸入 Bundle ID，例如 com.apple.Terminal" style="flex:1;" />
           <button class="btn" id="addExcludedBtn">加入</button>
+        </div>
+      </div>
+
+      <div class="section-title">設定備份</div>
+      <div class="card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">匯出／匯入設定檔</div>
+            <div class="setting-sub">儲存為 JSON 檔案，或從本機設定檔還原（會保留相容合併）</div>
+          </div>
+          <div style="display:flex; gap:6px; flex-shrink:0;">
+            <button class="btn" id="exportSettingsBtn">匯出檔案…</button>
+            <button class="btn" id="importSettingsBtn">匯入檔案…</button>
+          </div>
         </div>
       </div>
 
@@ -635,13 +652,73 @@ function buildPreferencesHTML(initialPayload) {
     flashStatus("已加入排除清單");
   });
 
+  // Backup & Restore
+  const exportBtn = document.getElementById("exportSettingsBtn");
+  const importBtn = document.getElementById("importSettingsBtn");
+  function setBackupBusy(busy) {
+    exportBtn.disabled = busy;
+    importBtn.disabled = busy;
+  }
+  exportBtn.addEventListener("click", async () => {
+    setBackupBusy(true);
+    document.getElementById("footerStatus").textContent = "正在開啟儲存對話框…";
+    try {
+      const reply = await send("exportSettings", {});
+      if (reply && reply.canceled) {
+        updateFooterCount();
+      } else if (reply && reply.ok) {
+        flashStatus("已匯出：" + (reply.fileName || "設定檔"));
+      } else {
+        flashStatus((reply && reply.error) || "匯出失敗");
+      }
+    } finally {
+      setBackupBusy(false);
+    }
+  });
+  importBtn.addEventListener("click", async () => {
+    setBackupBusy(true);
+    document.getElementById("footerStatus").textContent = "正在開啟選檔對話框…";
+    try {
+      const reply = await send("importSettings", {});
+      if (reply && reply.canceled) {
+        updateFooterCount();
+      } else if (reply && reply.ok) {
+        renderActions();
+        renderGeneral();
+        flashStatus("已匯入：" + (reply.fileName || "設定檔"));
+      } else {
+        flashStatus((reply && reply.error) || "匯入失敗");
+      }
+    } finally {
+      setBackupBusy(false);
+    }
+  });
+
   // Footer actions
   document.getElementById("enableAllBtn").addEventListener("click", async () => {
     await send("enableAll", {});
     renderActions();
     flashStatus("已開啟全部動作");
   });
-  document.getElementById("resetBtn").addEventListener("click", async () => {
+  const resetBtn = document.getElementById("resetBtn");
+  let resetArmed = false;
+  let resetArmTimer = null;
+  function disarmResetBtn() {
+    resetArmed = false;
+    clearTimeout(resetArmTimer);
+    resetBtn.textContent = "重設預設";
+    resetBtn.classList.remove("btn-danger");
+  }
+  resetBtn.addEventListener("click", async () => {
+    if (!resetArmed) {
+      resetArmed = true;
+      resetBtn.textContent = "確定重設？";
+      resetBtn.classList.add("btn-danger");
+      flashStatus("再點一次「確定重設？」才會還原預設值");
+      resetArmTimer = setTimeout(disarmResetBtn, 4000);
+      return;
+    }
+    disarmResetBtn();
     await send("resetDefaults", {});
     renderActions();
     renderGeneral();
