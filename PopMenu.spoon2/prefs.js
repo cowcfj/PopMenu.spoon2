@@ -332,6 +332,18 @@ function buildPreferencesHTML(initialPayload) {
         </div>
       </div>
 
+      <div class="section-title">macOS 捷徑（自動掃描）</div>
+      <div class="card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">支援輸入的捷徑</div>
+            <div class="setting-sub" id="shortcutsStatus">僅列出可接收輸入的捷徑，勾選後收進「macOS 捷徑」子選單；有回傳文字時會自動複製並提示</div>
+          </div>
+          <button class="btn" id="rescanShortcutsBtn">重新掃描</button>
+        </div>
+        <div id="shortcutsList"></div>
+      </div>
+
       <div class="section-title">排除 App（不自動彈出按鈕）</div>
       <div class="card">
         <div class="excluded-list" id="excludedList"></div>
@@ -393,6 +405,9 @@ function buildPreferencesHTML(initialPayload) {
   INITIAL.actionDefs.forEach(d => { defsById[d.id] = d; });
   let settings = INITIAL.settings;
   let searchQuery = "";
+  let scannedShortcuts = null;
+  let shortcutsError = "";
+  let shortcutsLoading = false;
 
   async function send(type, payload) {
     try {
@@ -555,6 +570,93 @@ function buildPreferencesHTML(initialPayload) {
     });
   }
 
+  function renderShortcuts() {
+    const listEl = document.getElementById("shortcutsList");
+    const statusEl = document.getElementById("shortcutsStatus");
+    const rescanBtn = document.getElementById("rescanShortcutsBtn");
+    if (!listEl || !statusEl || !rescanBtn) return;
+
+    rescanBtn.disabled = shortcutsLoading;
+    const enabledList = Array.isArray(settings.enabledShortcuts) ? settings.enabledShortcuts : [];
+    const enabledIds = new Set(enabledList.map(item => item.id));
+
+    if (shortcutsLoading) {
+      statusEl.textContent = "正在掃描本機支援輸入的捷徑…";
+      listEl.innerHTML = "";
+      return;
+    }
+
+    if (shortcutsError) {
+      statusEl.textContent = shortcutsError;
+      listEl.innerHTML = "";
+      return;
+    }
+
+    if (scannedShortcuts === null) {
+      statusEl.textContent = "僅列出可接收輸入的捷徑，勾選後收進「macOS 捷徑」子選單；有回傳文字時會自動複製並提示";
+      listEl.innerHTML = "";
+      return;
+    }
+
+    if (scannedShortcuts.length === 0) {
+      statusEl.textContent = "找不到可接收輸入的捷徑（可點「重新掃描」再試一次）";
+      listEl.innerHTML = "";
+      return;
+    }
+
+    const activeCount = scannedShortcuts.filter(sc => enabledIds.has(sc.id)).length;
+    statusEl.textContent = \`已找到 \${scannedShortcuts.length} 個支援輸入的捷徑，已啟用 \${activeCount} 個（有回傳文字時自動複製並提示）\`;
+
+    listEl.innerHTML = "";
+    scannedShortcuts.forEach((sc) => {
+      const row = document.createElement("div");
+      row.className = "setting-row";
+
+      const left = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "setting-label";
+      title.textContent = sc.name;
+      left.appendChild(title);
+
+      const label = document.createElement("label");
+      label.className = "switch";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = enabledIds.has(sc.id);
+      const slider = document.createElement("span");
+      slider.className = "slider";
+      label.appendChild(checkbox);
+      label.appendChild(slider);
+
+      checkbox.addEventListener("change", async () => {
+        await send("toggleShortcut", { id: sc.id, name: sc.name, enabled: checkbox.checked });
+        renderShortcuts();
+        flashStatus((checkbox.checked ? "已啟用捷徑：" : "已停用捷徑：") + sc.name);
+      });
+
+      row.appendChild(left);
+      row.appendChild(label);
+      listEl.appendChild(row);
+    });
+  }
+
+  async function scanShortcuts() {
+    if (shortcutsLoading) return;
+    shortcutsLoading = true;
+    shortcutsError = "";
+    renderShortcuts();
+    const reply = await send("scanShortcuts", {});
+    shortcutsLoading = false;
+    if (reply && reply.ok && Array.isArray(reply.shortcuts)) {
+      scannedShortcuts = reply.shortcuts;
+      shortcutsError = "";
+    } else {
+      scannedShortcuts = null;
+      shortcutsError = (reply && reply.error) || "無法掃描捷徑，請稍後再試";
+    }
+    renderShortcuts();
+  }
+
   // Tabs
   document.querySelectorAll(".tab-btn").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -565,7 +667,14 @@ function buildPreferencesHTML(initialPayload) {
       document.getElementById("pane-" + tab).classList.add("active");
       document.getElementById("searchWrap").style.display = tab === "actions" ? "block" : "none";
       document.getElementById("enableAllBtn").style.display = tab === "actions" ? "inline-block" : "none";
+      if (tab === "general" && scannedShortcuts === null && !shortcutsLoading) {
+        scanShortcuts();
+      }
     });
+  });
+
+  document.getElementById("rescanShortcutsBtn").addEventListener("click", () => {
+    scanShortcuts();
   });
 
   document.getElementById("searchInput").addEventListener("input", (e) => {
@@ -727,6 +836,7 @@ function buildPreferencesHTML(initialPayload) {
 
   renderActions();
   renderGeneral();
+  renderShortcuts();
 </script>
 </body>
 </html>`;
