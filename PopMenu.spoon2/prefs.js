@@ -311,6 +311,17 @@ function buildPreferencesHTML(initialPayload) {
         </div>
         <div class="setting-row">
           <div>
+            <div class="setting-label">簡繁轉換引擎</div>
+            <div class="setting-sub" id="zhEngineStatus">自動模式下優先使用 OpenCC，未安裝時改用 macOS 原生</div>
+          </div>
+          <div class="choice-group" id="zhEngineChoices">
+            <button class="choice-pill" data-engine="auto">自動</button>
+            <button class="choice-pill" data-engine="opencc">OpenCC</button>
+            <button class="choice-pill" data-engine="macos">macOS 原生</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
             <div class="setting-label">Pot 翻譯本機埠號</div>
             <div class="setting-sub">預設為 60828（對應 Pot 外部呼叫服務）</div>
           </div>
@@ -452,6 +463,16 @@ function buildPreferencesHTML(initialPayload) {
     document.querySelectorAll("#iconChoices .choice-pill").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.icon === settings.badgeIcon);
     });
+    const zhEngine = settings.zhConverterEngine || "auto";
+    document.querySelectorAll("#zhEngineChoices .choice-pill").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.engine === zhEngine);
+    });
+    const zhStatus = document.getElementById("zhEngineStatus");
+    if (zhStatus) {
+      zhStatus.textContent = INITIAL.openccPath
+        ? "已偵測到 OpenCC：" + INITIAL.openccPath
+        : "未偵測到 OpenCC（自動模式將使用 macOS 原生）";
+    }
 
     document.getElementById("optEnabled").checked = !!settings.enabled;
     document.getElementById("optFallback").checked = !!settings.useClipboardFallback;
@@ -518,6 +539,14 @@ function buildPreferencesHTML(initialPayload) {
       await send("updateSetting", { key: "badgeIcon", value: btn.dataset.icon });
       renderGeneral();
       flashStatus("已切換按鈕圖示");
+    });
+  });
+  document.querySelectorAll("#zhEngineChoices .choice-pill").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      await send("updateSetting", { key: "zhConverterEngine", value: btn.dataset.engine });
+      renderGeneral();
+      const labels = { auto: "自動", opencc: "OpenCC", macos: "macOS 原生" };
+      flashStatus("已切換簡繁轉換引擎：" + (labels[btn.dataset.engine] || btn.dataset.engine));
     });
   });
   document.getElementById("previewBadgeBtn").addEventListener("click", () => {

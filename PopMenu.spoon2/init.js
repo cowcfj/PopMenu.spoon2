@@ -57,6 +57,7 @@ function createDefaultSettings() {
         badgeTheme: "blue",       // "blue" | "amber" | "noir"
         badgeIcon: "menu",        // "menu" | "sparkle" | "bolt"
         showMenuBarIcon: true,    // Whether to show PopMenu icon in the macOS menu bar
+        zhConverterEngine: "auto", // "auto" | "opencc" | "macos"
         dragThresholdPx: 4,
         hotkeyMods: ["alt", "shift"],
         hotkeyKey: "p",
@@ -116,6 +117,10 @@ function loadSettings() {
         merged.excludedApps = [...defaults.excludedApps];
     } else if (!merged.excludedApps.includes("net.tenshu.Hammerspoon-2")) {
         merged.excludedApps.unshift("net.tenshu.Hammerspoon-2");
+    }
+
+    if (!["auto", "opencc", "macos"].includes(merged.zhConverterEngine)) {
+        merged.zhConverterEngine = "auto";
     }
 
     return merged;
@@ -615,7 +620,13 @@ function findOpenCC() {
 }
 
 function convertChinese(text, toSimplified) {
-    const openccPath = findOpenCC();
+    const engine = state.settings.zhConverterEngine || "auto";
+    const openccPath = engine === "macos" ? null : findOpenCC();
+    if (engine === "opencc" && !openccPath) {
+        return Promise.reject(
+            new Error("找不到 OpenCC（請安裝至 /opt/homebrew/bin/opencc 或 /usr/local/bin/opencc，或改選「自動」／「macOS 原生」）")
+        );
+    }
     if (openccPath) {
         return new Promise((resolve, reject) => {
             const configFile = toSimplified ? "tw2sp.json" : "s2twp.json";
@@ -1444,10 +1455,17 @@ function handlePrefsMessage(body) {
             "badgeTheme",
             "badgeIcon",
             "showMenuBarIcon",
+            "zhConverterEngine",
             "potPort",
             "excludedApps",
         ]);
         if (allowedKeys.has(payload.key)) {
+            if (
+                payload.key === "zhConverterEngine" &&
+                !["auto", "opencc", "macos"].includes(payload.value)
+            ) {
+                return { settings: state.settings };
+            }
             state.settings[payload.key] = payload.value;
             if (payload.key === "enabled" && !payload.value) {
                 hideBadge();
@@ -1491,6 +1509,7 @@ function openPreferencesWindow() {
     const html = buildPreferencesHTML({
         actionDefs: ACTION_DEFS,
         settings: state.settings,
+        openccPath: findOpenCC(),
     });
 
     const wv = hs.ui
