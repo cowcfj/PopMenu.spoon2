@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+      - name: Check JavaScript syntax
+        run: |
+          node --check PopMenu.spoon2/init.js
+          node --check PopMenu.spoon2/prefs.js
+      - name: Validate spoon.json
+        run: node -e "JSON.parse(require('fs').readFileSync('PopMenu.spoon2/spoon.json', 'utf8'))"
