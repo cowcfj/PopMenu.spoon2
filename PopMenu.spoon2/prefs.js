@@ -354,13 +354,6 @@ function buildPreferencesHTML(initialPayload) {
             <button class="choice-pill" data-engine="macos" data-i18n="zhMacOS">macOS Native</button>
           </div>
         </div>
-        <div class="setting-row">
-          <div>
-            <div class="setting-label" data-i18n="potPortLabel">Pot Local Server Port</div>
-            <div class="setting-sub" data-i18n="potPortSub">Default is 60828 (matches Pot external call server)</div>
-          </div>
-          <input class="text-input" id="optPotPort" type="number" style="width: 84px;" />
-        </div>
       </div>
 
       <div class="section-title" data-i18n="secShortcuts">macOS Shortcuts (Auto-Scan)</div>
@@ -474,8 +467,6 @@ function buildPreferencesHTML(initialPayload) {
       zhMacOS: "macOS Native",
       zhDetected: "OpenCC detected: ",
       zhNotDetected: "OpenCC not detected (Auto uses macOS Native)",
-      potPortLabel: "Pot Local Server Port",
-      potPortSub: "Default is 60828 (matches Pot external call server)",
       secShortcuts: "macOS Shortcuts (Auto-Scan)",
       shortcutsLabel: "Shortcuts Accepting Input",
       shortcutsHint: "Only shortcuts that accept input are listed. Selected items appear in the macOS Shortcuts submenu.",
@@ -528,7 +519,6 @@ function buildPreferencesHTML(initialPayload) {
       statusFallback: "Clipboard fallback setting updated",
       statusMenuBarShown: "Menu bar icon shown",
       statusMenuBarHidden: "Menu bar icon hidden",
-      statusPotPort: "Updated Pot port: ",
       statusAddedExcluded: "Added to excluded apps",
       statusOpeningSave: "Opening save dialog…",
       statusExported: "Exported: ",
@@ -580,8 +570,6 @@ function buildPreferencesHTML(initialPayload) {
       zhMacOS: "macOS 原生",
       zhDetected: "已偵測到 OpenCC：",
       zhNotDetected: "未偵測到 OpenCC（自動模式將使用 macOS 原生）",
-      potPortLabel: "Pot 翻譯本機埠號",
-      potPortSub: "預設為 60828（對應 Pot 外部呼叫服務）",
       secShortcuts: "macOS 捷徑（自動掃描）",
       shortcutsLabel: "支援輸入的捷徑",
       shortcutsHint: "僅列出可接收輸入的捷徑，勾選後收進「macOS 捷徑」子選單；有回傳文字時會自動複製並提示",
@@ -634,7 +622,6 @@ function buildPreferencesHTML(initialPayload) {
       statusFallback: "已更新剪貼簿備援設定",
       statusMenuBarShown: "已顯示選單列圖示",
       statusMenuBarHidden: "已隱藏選單列圖示",
-      statusPotPort: "已更新 Pot 埠號：",
       statusAddedExcluded: "已加入排除清單",
       statusOpeningSave: "正在開啟儲存對話框…",
       statusExported: "已匯出：",
@@ -854,8 +841,6 @@ function buildPreferencesHTML(initialPayload) {
     document.getElementById("optAutoHide").value = ah.toFixed(1);
     document.getElementById("optAutoHideVal").textContent = ah.toFixed(1) + tr("autoHideUnit");
 
-    document.getElementById("optPotPort").value = settings.potPort || 60828;
-
     const exWrap = document.getElementById("excludedList");
     exWrap.innerHTML = "";
     (settings.excludedApps || []).forEach(bid => {
@@ -1062,13 +1047,6 @@ function buildPreferencesHTML(initialPayload) {
     const v = parseFloat(e.target.value);
     document.getElementById("optAutoHideVal").textContent = v.toFixed(1) + tr("autoHideUnit");
     await send("updateSetting", { key: "badgeAutoHideSeconds", value: v });
-  });
-  document.getElementById("optPotPort").addEventListener("change", async (e) => {
-    const v = parseInt(e.target.value, 10);
-    if (v > 0 && v < 65536) {
-      await send("updateSetting", { key: "potPort", value: v });
-      flashStatus(tr("statusPotPort") + v);
-    }
   });
   document.getElementById("addExcludedBtn").addEventListener("click", async () => {
     const input = document.getElementById("newExcludedInput");
