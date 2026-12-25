@@ -773,41 +773,131 @@ function translateWithBob(text) {
     });
 }
 
-function translateWithPot(text) {
-    const port = state.settings.potPort || 60828;
-    const url = `http://127.0.0.1:${port}/`;
-    hs.http
+const POT_BUNDLE_ID = "com.pot-app.desktop";
+const EASYDICT_BUNDLE_ID = "com.izual.Easydict";
+
+function isAppRunning(bundleID) {
+    try {
+        const app = hs.application.matchingBundleID(bundleID);
+        return !!(app && app.isRunning);
+    } catch (_) {
+        return false;
+    }
+}
+
+function launchAppByBundleID(bundleID) {
+    return new Promise((resolve) => {
+        const fallbackOpen = () => {
+            try {
+                const task = hs.task.create("/usr/bin/open", ["-b", bundleID], (exitCode) => {
+                    if (exitCode !== 0) {
+                        console.log(`[PopMenu] open -b ${bundleID} exited with ${exitCode}`);
+                    }
+                    resolve(exitCode === 0);
+                });
+                task.start();
+            } catch (err) {
+                console.log(`[PopMenu] fallback open failed for ${bundleID}: ${err}`);
+                resolve(false);
+            }
+        };
+
+        try {
+            hs.application
+                .launchOrFocus(bundleID)
+                .then((ok) => {
+                    if (ok) {
+                        resolve(true);
+                    } else {
+                        console.log(`[PopMenu] launchOrFocus returned false for ${bundleID}, trying open -b`);
+                        fallbackOpen();
+                    }
+                })
+                .catch((err) => {
+                    console.log(`[PopMenu] launchOrFocus error for ${bundleID}: ${err}, trying open -b`);
+                    fallbackOpen();
+                });
+        } catch (err) {
+            console.log(`[PopMenu] launchOrFocus threw for ${bundleID}: ${err}, trying open -b`);
+            fallbackOpen();
+        }
+    });
+}
+
+function postPotText(url, text) {
+    return hs.http
         .post(url, text, { "Content-Type": "text/plain; charset=utf-8" })
         .then((res) => {
             if (!res || res.status >= 400) {
                 throw new Error(`HTTP ${res ? res.status : "error"}`);
             }
-        })
-        .catch(() => {
-            hs.application.launchOrFocus("com.pot-app.desktop").then((ok) => {
-                if (ok) {
-                    hs.timer.doAfter(0.9, () => {
-                        hs.http
-                            .post(url, text, { "Content-Type": "text/plain; charset=utf-8" })
-                            .catch(() => {
-                                showToast(
-                                    t(
-                                        `Cannot connect to Pot (127.0.0.1:${port}). Ensure Pot's external server is enabled.`,
-                                        `無法連線 Pot（127.0.0.1:${port}），請確認 Pot 已開啟外部呼叫服務`
-                                    )
-                                );
-                            });
-                    });
-                } else {
-                    showToast(t("Unable to launch Pot", "無法啟動 Pot"));
-                }
-            });
+            return res;
         });
 }
 
+function translateWithPot(text) {
+    const port = state.settings.potPort || 60828;
+    const url = `http://127.0.0.1:${port}/`;
+    const showConnError = () => {
+        showToast(
+            t(
+                `Cannot connect to Pot (127.0.0.1:${port}). Ensure Pot's external server is enabled.`,
+                `無法連線 Pot（127.0.0.1:${port}），請確認 Pot 已開啟外部呼叫服務`
+            )
+        );
+    };
+
+    const retryPost = (remaining, delaySec = 0.35) => {
+        hs.timer.doAfter(delaySec, () => {
+            postPotText(url, text).catch((err) => {
+                if (remaining > 1) {
+                    retryPost(remaining - 1, delaySec);
+                } else {
+                    console.log("[PopMenu] Pot request failed after retries: " + err);
+                    showConnError();
+                }
+            });
+        });
+    };
+
+    if (isAppRunning(POT_BUNDLE_ID)) {
+        postPotText(url, text).catch(() => {
+            // App may still be initializing its local HTTP server
+            retryPost(4, 0.35);
+        });
+        return;
+    }
+
+    launchAppByBundleID(POT_BUNDLE_ID).then((ok) => {
+        if (!ok) {
+            showToast(t("Unable to launch Pot", "無法啟動 Pot"));
+            return;
+        }
+        retryPost(12, 0.35);
+    });
+}
+
 function translateWithEasydict(text) {
-    const ok = hs.urlevent.openURL("easydict://query?text=" + encodeQuery(text));
-    if (!ok) showToast(t("Unable to open Easydict", "無法開啟 Easydict"));
+    const url = "easydict://query?text=" + encodeQuery(text);
+    const openQuery = () => {
+        const ok = hs.urlevent.openURL(url);
+        if (!ok) {
+            showToast(t("Unable to open Easydict", "無法開啟 Easydict"));
+        }
+    };
+
+    if (isAppRunning(EASYDICT_BUNDLE_ID)) {
+        openQuery();
+        return;
+    }
+
+    launchAppByBundleID(EASYDICT_BUNDLE_ID).then((ok) => {
+        if (!ok) {
+            showToast(t("Unable to open Easydict", "無法開啟 Easydict"));
+            return;
+        }
+        hs.timer.doAfter(0.8, openQuery);
+    });
 }
 
 function lookupInDictionary(text) {
