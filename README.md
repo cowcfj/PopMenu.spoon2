@@ -1,83 +1,84 @@
 # PopMenu.spoon2
 
-仿 PopClip 的 **Hammerspoon 2** 劃詞浮動選單插件（`.spoon2`）：選取文字後在游標旁出現高辨識度的迷你浮動按鈕，滑鼠移上去（或點擊）立即展開 macOS 原生下拉選單，並內建圖形化偏好設定視窗。
+English | [繁體中文](README.zh-Hant.md)
+
+A PopClip-style text selection floating menu plugin (`.spoon2`) for **Hammerspoon 2**: selecting text reveals a high-contrast mini floating badge next to your cursor; hover over (or click) it to expand a native macOS dropdown menu, complete with a visual Preferences window.
 
 <p align="center">
-  <img src="assets/preferences.png" alt="PopMenu 偏好設定視窗" width="460" />
+  <img src="assets/preferences-en.png" alt="PopMenu Preferences Window" width="460" />
 </p>
 
-## 主要功能
+## Key Features
 
-- **迷你浮動按鈕 → 懸停展開原生選單**：不擋視線、不搶焦點，雙層對比外框設計在深色／淺色文字背景上都清楚可見（支援活力藍／琥珀金／墨黑框三種配色與三款圖示）。
-- **圖形化偏好設定視窗（`UIWebView`）**：支援搜尋過濾、逐項開關、上下排序、懸停延遲、自動隱藏時間、排除 App 管理與即時預覽按鈕，設定會透過 `hs.userdefaults` 持久化保存。
-- **選單列快速開關**：不開視窗也能直接從選單列子選單勾選／取消勾選個別動作，也可設定隱藏選單列圖示。
-- **智慧選取偵測**：優先讀取 macOS Accessibility `AXSelectedText`，若 App 不支援則自動啟用短時剪貼簿備援輪詢（每 25 ms，最多 250 ms，讀取後自動還原原剪貼簿）。
-- **情境智慧動作**：選到網址自動顯示「開啟連結」、選到 Email 自動顯示「寄送郵件」、選到本機路徑自動顯示「在 Finder 中顯示」。
-- **macOS 捷徑支援**：自動掃描接受輸入的系統捷徑，於偏好設定勾選後收進浮動選單的「macOS 捷徑」子選單。
+- **Mini Floating Badge → Hover Native Menu**: Non-intrusive and never steals focus, with a dual-contrast rim that stays legible on both light and dark backgrounds (3 color themes: Blue / Amber / Noir, plus 3 icon options).
+- **Visual Preferences Window (`UIWebView`)**: Search/filter actions, toggle and reorder items, tune hover delay and auto-hide timeout, manage excluded apps, and preview the badge live. Settings persist via `hs.userdefaults`.
+- **Menu Bar Quick Toggles**: Enable or disable individual actions directly from the menu bar submenu without opening Preferences, or hide the menu bar icon entirely.
+- **Smart Selection Detection**: Reads macOS Accessibility `AXSelectedText` first, and falls back to a brief clipboard polling loop for apps without AX support (every 25 ms, up to 250 ms, restoring the previous clipboard afterward).
+- **Context-Aware Smart Actions**: Automatically shows **Open Link** for URLs, **Send Email** for email addresses, and **Reveal in Finder** for local paths.
+- **macOS Shortcuts Support**: Auto-scans system Shortcuts that accept input; selected shortcuts appear inside a dedicated **macOS Shortcuts** submenu.
 
-## 可用動作列表
+## Available Actions
 
-所有動作皆可在偏好設定視窗中逐項開關與上下排序（標註「預設關閉」者需手動開啟）。
+All actions can be toggled and reordered individually in the Preferences window (items marked "Off" are disabled by default).
 
-### 情境智慧動作（依選取內容自動顯示）
+### Context-Aware Smart Actions (shown automatically based on selection)
 
-| 動作 | 說明 | 快選鍵 | 預設狀態 |
+| Action | Description | Shortcut | Default |
 | --- | --- | :---: | :---: |
-| 開啟連結 | 選到網址時自動顯示並以瀏覽器開啟 | `O` | 開啟 |
-| 寄送郵件 | 選到 Email 時自動顯示並開啟郵件 | — | 開啟 |
-| 在 Finder 中顯示 | 選到本機檔案或資料夾路徑時自動顯示 | `F` | 開啟 |
+| Open Link | Auto-shows when a URL is selected and opens it in your browser | `O` | On |
+| Send Email | Auto-shows when an email address is selected and opens Mail | — | On |
+| Reveal in Finder | Auto-shows when a local file or folder path is selected | `F` | On |
 
-### 搜尋與剪貼簿
+### Search & Clipboard
 
-| 動作 | 說明 | 快選鍵 | 預設狀態 |
+| Action | Description | Shortcut | Default |
 | --- | --- | :---: | :---: |
-| Google 搜尋 | 使用 Google 搜尋選取文字 | `S` | 開啟 |
-| 複製 | 複製選取內容到剪貼簿 | `C` | 開啟 |
-| 剪下 | 剪下選取內容 | `X` | 開啟 |
-| 複製為 Markdown | 將選取的富文字／網頁內容轉為 Markdown 並複製 | `M` | 開啟 |
-| 貼上 | 貼上目前剪貼簿內容 | `V` | 開啟 |
-| 純文字貼上 | 清除格式並以純文字貼上 | `P` | 開啟 |
+| Google Search | Search selected text on Google | `S` | On |
+| Copy | Copy selected content to the clipboard | `C` | On |
+| Cut | Cut selected content | `X` | On |
+| Copy as Markdown | Convert selected rich text / HTML to Markdown and copy | `M` | On |
+| Paste | Paste current clipboard content | `V` | On |
+| Paste as Plain Text | Strip formatting and paste as plain text | `P` | On |
 
-### 翻譯與查詞
+### Translation & Reference
 
-| 動作 | 說明 | 快選鍵 | 預設狀態 |
+| Action | Description | Shortcut | Default |
 | --- | --- | :---: | :---: |
-| Bob 翻譯 | 呼叫 Bob 翻譯選取文字 | `B` | 開啟 |
-| Pot 翻譯 | 呼叫 Pot 本機服務翻譯選取文字（預設埠號 `60828`） | `T` | 開啟 |
-| Easydict 翻譯 | 透過 `easydict://` 查詢翻譯 | `E` | 開啟 |
-| 字典查詢 | 開啟 macOS 內建「辭典」查詢 | `D` | 開啟 |
-| 豆瓣搜尋 | 在豆瓣綜合搜尋選取文字 | — | 開啟 |
-| 豆瓣電影搜尋 | 直接搜尋豆瓣電影 | — | 關閉 |
-| 豆瓣讀書搜尋 | 直接搜尋豆瓣讀書 | — | 關閉 |
+| [Bob](https://bobtranslate.com) Translate | Translate selected text with Bob | `B` | On |
+| [Easydict](https://github.com/tisfeng/Easydict) Translate | Translate via `easydict://` URL scheme | `E` | On |
+| Dictionary | Look up selected text in the built-in macOS Dictionary app | `D` | On |
+| Douban Search | Search selected text on Douban | — | On |
+| Douban Movie | Search directly on Douban Movie | — | Off |
+| Douban Book | Search directly on Douban Book | — | Off |
 
-### 文字處理與整合
+### Text Processing & Integrations
 
-| 動作 | 說明 | 快選鍵 | 預設狀態 |
+| Action | Description | Shortcut | Default |
 | --- | --- | :---: | :---: |
-| 簡繁轉換器 | 簡體／繁體互轉（替換選字或複製；可於偏好設定選擇自動／`OpenCC`／macOS 原生 ICU） | — | 開啟 |
-| 大小寫轉換 | 大寫 / 小寫 / 首字母大寫 | — | 開啟 |
-| 字數統計 | 即時顯示中文字數、英文詞數、字元數與行數（並複製統計結果） | — | 開啟 |
-| macOS 捷徑 | 自動掃描支援輸入的系統捷徑（勾選後收進子選單） | — | 開啟（需手動勾選個別捷徑） |
+| Chinese Converter | Convert between Simplified and Traditional Chinese (replace selection or copy; Auto / `OpenCC` / macOS native ICU selectable in Preferences) | — | On |
+| Change Case | UPPERCASE / lowercase / Capitalize Words | — | On |
+| Word Count | Display CJK characters, words, character count, and line count (and copy the summary) | — | On |
+| macOS Shortcuts | Auto-scan system Shortcuts accepting input (grouped in a submenu once enabled) | — | On (select shortcuts manually) |
 
-## macOS 捷徑支援
+## macOS Shortcuts Support
 
-PopMenu 支援將選取文字直接傳遞給 macOS「捷徑（Shortcuts）」執行：
+PopMenu can pass your selected text directly into macOS **Shortcuts**:
 
-- **自動掃描**：透過 `Shortcuts Events` 自動掃描所有「接受輸入（Accepts Input）」的捷徑。
-- **按需啟用**：在偏好設定的「macOS 捷徑」卡片點選重新掃描並勾選想顯示的捷徑；至少勾選一項後，浮動選單才會出現「macOS 捷徑」子選單。
-- **以 ID 同步名稱**：內部以捷徑 UUID 記錄啟用清單，日後在系統「捷徑」App 重新命名仍會自動同步顯示名稱。
-- **執行與輸出處理**：會將選取文字作為輸入傳入捷徑；若捷徑有非空文字輸出，會自動複製到剪貼簿並跳出提示。
-- **權限需求**：首次掃描或執行時，請在 macOS「系統設定 → 隱私權與安全性 → 自動化」允許 Hammerspoon 2 控制 **Shortcuts Events**。
+- **Auto-Scan**: Uses `Shortcuts Events` to scan all Shortcuts configured to **Accepts Input**.
+- **Opt-In Selection**: In Preferences → **macOS Shortcuts**, click **Rescan** and check the shortcuts you want to expose. The **macOS Shortcuts** submenu appears once at least one shortcut is enabled.
+- **UUID-Based Name Sync**: Enabled shortcuts are tracked internally by UUID, so renaming a shortcut in the Shortcuts app keeps its display name in sync automatically.
+- **Execution & Output**: Passes the selected text as input; if the shortcut returns non-empty text, it is automatically copied to the clipboard with a toast notification.
+- **Permission**: On first scan or run, allow Hammerspoon 2 to control **Shortcuts Events** in **System Settings → Privacy & Security → Automation**.
 
-## 環境需求
+## Requirements
 
 - **Hammerspoon 2**
-- macOS **輔助使用（Accessibility）** 權限
-- macOS **事件輸入（Event Posting）** 權限（供瀏覽器／Electron App 的 `Cmd+C` 備援與替換選字使用）
+- macOS **Accessibility** permission
+- macOS **Event Posting** permission (required for the `Cmd+C` fallback in browsers/Electron apps and replacing selected text)
 
-## 安裝方式
+## Installation
 
-在 `~/.config/Hammerspoon2/init.js` 中加入：
+Add the following to `~/.config/Hammerspoon2/init.js`:
 
 ```js
 hs.spoons.use("PopMenu", {
@@ -86,19 +87,17 @@ hs.spoons.use("PopMenu", {
 });
 ```
 
-存檔後點選 Hammerspoon 2 選單列的 **Reload Config**，並依提示授權「輔助使用」與「事件輸入」權限即可使用。
+Save the file, choose **Reload Config** from the Hammerspoon 2 menu bar icon, and grant **Accessibility** and **Event Posting** permissions when prompted.
 
-### 終端機安裝
+### Terminal Installation
 
-可以，終端機可完成以下安裝步驟：
-
-1. **安裝 Hammerspoon 2（若尚未安裝，內含 `hs2` CLI）**：
+1. **Install Hammerspoon 2 (if not already installed; includes the `hs2` CLI)**:
 
 ```bash
 brew install --cask hammerspoon/tap/hammerspoon2
 ```
 
-2. **將 `PopMenu.spoon2` 寫入設定檔（推薦，支援後續 `hs.spoons.update()`）**：
+2. **Add `PopMenu.spoon2` to your config (recommended; supports `hs.spoons.update()`)**:
 
 ```bash
 mkdir -p ~/.config/Hammerspoon2
@@ -111,9 +110,9 @@ hs.spoons.use("PopMenu", {
 EOF
 ```
 
-存檔後在 Hammerspoon 2 選單列點選 **Reload Config** 即可自動下載並啟用（若已在 `init.js` 啟用 `hs.ipc.start()`，也可搭配 `hs2` CLI 直接操作）。
+Save and click **Reload Config** in the Hammerspoon 2 menu bar to download and activate automatically (if `hs.ipc.start()` is enabled in `init.js`, you can also manage it via the `hs2` CLI).
 
-3. **或手動複製 `.spoon2` bundle 到 `Spoons/` 目錄**（不支援 `hs.spoons.update()`，需重新執行指令更新）：
+3. **Or manually copy the `.spoon2` bundle into `Spoons/`** (does not support `hs.spoons.update()`; re-run to update):
 
 ```bash
 git clone https://github.com/cowcfj/PopMenu.spoon2.git /tmp/PopMenu-repo
@@ -123,15 +122,15 @@ cp -R /tmp/PopMenu-repo/PopMenu.spoon2 ~/.config/Hammerspoon2/Spoons/
 rm -rf /tmp/PopMenu-repo
 ```
 
-接著在 `~/.config/Hammerspoon2/init.js` 載入並啟動：
+Then load and start it in `~/.config/Hammerspoon2/init.js`:
 
 ```js
 hs.spoons.load("PopMenu").start();
 ```
 
-### 鎖定特定版本（選配）
+### Pin a Specific Version (Optional)
 
-若希望固定使用某個 Release 版本（避免自動跳版），可加上 `ref`：
+To pin a specific release tag and avoid automatic version jumps, specify `ref`:
 
 ```js
 hs.spoons.use("PopMenu", {
@@ -141,24 +140,24 @@ hs.spoons.use("PopMenu", {
 });
 ```
 
-### 更新方式
+### Updating
 
-> `hs.spoons.use()` 只會在首次安裝時下載，**不會**自動更新已安裝的 Spoon。
+> `hs.spoons.use()` only downloads on first install and does **not** automatically update an installed Spoon.
 
-- **從選單列或偏好設定更新（推薦）**：點選選單列的 PopMenu 圖示 → **檢查更新…**，或在偏好設定的「更新」區塊點選 **檢查更新…**；若有新版下載完成，再點選 **重新載入 Hammerspoon 2 設定** 套用。偏好設定也提供「手動檢查／自動檢查」選項（預設手動；自動模式每日最多靜默查詢一次 GitHub Release，有新版僅通知、不會自動覆蓋檔案）。
-- **從 Console / 腳本更新**：
+- **From the Menu Bar or Preferences (Recommended)**: Click the PopMenu menu bar icon → **Check for Updates…**, or go to Preferences → **Updates** → **Check…**. After a new release finishes downloading, click **Reload Hammerspoon 2 Config** to apply it. Preferences also lets you switch between **Manual** and **Auto** mode (Manual by default; Auto silently checks GitHub Releases at most once a day and only notifies you without overwriting files).
+- **From Console / Script**:
 
 ```js
-// 更新 PopMenu
+// Update PopMenu
 hs.spoons.update("PopMenu").then(updated => {
-    console.log(updated ? "已更新，請 Reload Config" : "已是最新版本");
+    console.log(updated ? "Updated — please Reload Config" : "Already up to date");
 });
 
-// 或一次更新所有已安裝的 Spoon
+// Or update all installed Spoons
 hs.spoons.updateAll();
 ```
 
-- **升級已鎖定版本（`ref`）的安裝**：`update()` 不會覆蓋 pinned tag，需改用 `force: true`：
+- **Upgrading a pinned (`ref`) installation**: `update()` will not override a pinned tag; use `force: true` instead:
 
 ```js
 hs.spoons.install("PopMenu", {
@@ -168,9 +167,9 @@ hs.spoons.install("PopMenu", {
 });
 ```
 
-- 若使用下方的 `path` 本機開發模式載入，請直接用 `git pull` 更新，`hs.spoons.update()` 不適用。
+- If you load PopMenu from a local clone via `path` below, update with `git pull` instead of `hs.spoons.update()`.
 
-### 本機開發載入
+### Local Development
 
 ```js
 hs.spoons.use("PopMenu", {
@@ -180,10 +179,10 @@ hs.spoons.use("PopMenu", {
 });
 ```
 
-## 快捷鍵
+## Shortcuts
 
-- **預設全域快捷鍵**：`⌥⇧P`（Option + Shift + P）直接開啟選單（未選字時仍可用於貼上／純文字貼上）。
-- **自訂綁定**：支援 `hs.spoons` 的 `bindings`（`openMenu`、`openPreferences`、`toggleEnabled`）。
+- **Default Global Hotkey**: `⌥⇧P` (Option + Shift + P) opens the menu directly (works even with no text selected for Paste / Paste as Plain Text).
+- **Custom Bindings**: Supports `openMenu`, `openPreferences`, and `toggleEnabled`.
 
 ```js
 hs.spoons.use("PopMenu", {
@@ -196,17 +195,17 @@ hs.spoons.use("PopMenu", {
 });
 ```
 
-- **選單展開時的單鍵快選**：`S` 搜尋、`C` 複製、`X` 剪下、`M` 複製為 Markdown、`V` 貼上、`P` 純文字貼上、`B` Bob、`T` Pot、`E` Easydict、`D` 字典、`O` 開啟連結、`F` 在 Finder 中顯示。
+- **Single-Key Quick Actions While Menu Is Open**: `S` Search, `C` Copy, `X` Cut, `M` Copy as Markdown, `V` Paste, `P` Paste as Plain Text, `B` Bob, `E` Easydict, `D` Dictionary, `O` Open Link, `F` Reveal in Finder.
 
-## 專案結構
+## Project Structure
 
 ```text
 PopMenu.spoon2/
-├── spoon.json   # Spoon2 中繼資料
-├── init.js      # 主程式與事件監聽、動作實作、浮動按鈕
-└── prefs.js     # 圖形化偏好設定視窗 HTML/CSS/JS
+├── spoon.json   # Spoon2 metadata
+├── init.js      # Core logic, event listeners, actions, and floating badge
+└── prefs.js     # Visual Preferences window HTML/CSS/JS
 ```
 
-## 授權
+## License
 
-本專案採用 [MIT License](LICENSE)。
+Licensed under the [MIT License](LICENSE).

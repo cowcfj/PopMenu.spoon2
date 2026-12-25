@@ -38,7 +38,6 @@ const ACTION_DEFS = [
 
     // Translation & Reference
     { id: "bob", label: "Bob Translate", desc: "Translate selected text with Bob", labelZh: "Bob 翻譯", descZh: "呼叫 Bob 翻譯選取文字", group: "lookup", shortcut: "B", defaultEnabled: true },
-    { id: "pot", label: "Pot Translate", desc: "Translate selected text via Pot local server", labelZh: "Pot 翻譯", descZh: "呼叫 Pot 本機服務翻譯選取文字", group: "lookup", shortcut: "T", defaultEnabled: true },
     { id: "easydict", label: "Easydict Translate", desc: "Translate via easydict:// URL scheme", labelZh: "Easydict 翻譯", descZh: "透過 easydict:// 查詢翻譯", group: "lookup", shortcut: "E", defaultEnabled: true },
     { id: "dictionary", label: "Dictionary", desc: "Look up selected text in macOS Dictionary", labelZh: "字典查詢", descZh: "開啟 macOS 內建「辭典」查詢", group: "lookup", shortcut: "D", defaultEnabled: true },
     { id: "douban", label: "Douban Search", desc: "Search selected text on Douban", labelZh: "豆瓣搜尋", descZh: "在豆瓣綜合搜尋選取文字", group: "lookup", defaultEnabled: true },
@@ -79,7 +78,6 @@ function createDefaultSettings() {
         dragThresholdPx: 4,
         hotkeyMods: ["alt", "shift"],
         hotkeyKey: "p",
-        potPort: 60828,
         searchEngineURL: "https://www.google.com/search?q=",
         excludedApps: [
             "net.tenshu.Hammerspoon-2",
@@ -134,8 +132,7 @@ function mergeSettings(saved) {
     merged.badgeAutoHideSeconds = Number.isFinite(autoHide) && autoHide > 0
         ? autoHide
         : defaults.badgeAutoHideSeconds;
-    const potPort = parseInt(merged.potPort, 10);
-    merged.potPort = potPort > 0 && potPort < 65536 ? potPort : defaults.potPort;
+    delete merged.potPort;
 
     // Reconcile actionEnabled with current ACTION_DEFS
     const nextEnabled = { ...defaults.actionEnabled };
@@ -759,7 +756,7 @@ function convertChinese(text, toSimplified) {
 }
 
 // ---------------------------------------------------------------------------
-// External App Integrations (Bob, Pot, Easydict, Dictionary, Finder)
+// External App Integrations (Bob, Easydict, Dictionary, Finder)
 // ---------------------------------------------------------------------------
 
 function translateWithBob(text) {
@@ -773,7 +770,6 @@ function translateWithBob(text) {
     });
 }
 
-const POT_BUNDLE_ID = "com.pot-app.desktop";
 const EASYDICT_BUNDLE_ID = "com.izual.Easydict";
 
 function isAppRunning(bundleID) {
@@ -821,59 +817,6 @@ function launchAppByBundleID(bundleID) {
             console.log(`[PopMenu] launchOrFocus threw for ${bundleID}: ${err}, trying open -b`);
             fallbackOpen();
         }
-    });
-}
-
-function postPotText(url, text) {
-    return hs.http
-        .post(url, text, { "Content-Type": "text/plain; charset=utf-8" })
-        .then((res) => {
-            if (!res || res.status >= 400) {
-                throw new Error(`HTTP ${res ? res.status : "error"}`);
-            }
-            return res;
-        });
-}
-
-function translateWithPot(text) {
-    const port = state.settings.potPort || 60828;
-    const url = `http://127.0.0.1:${port}/`;
-    const showConnError = () => {
-        showToast(
-            t(
-                `Cannot connect to Pot (127.0.0.1:${port}). Ensure Pot's external server is enabled.`,
-                `無法連線 Pot（127.0.0.1:${port}），請確認 Pot 已開啟外部呼叫服務`
-            )
-        );
-    };
-
-    const retryPost = (remaining, delaySec = 0.35) => {
-        hs.timer.doAfter(delaySec, () => {
-            postPotText(url, text).catch((err) => {
-                if (remaining > 1) {
-                    retryPost(remaining - 1, delaySec);
-                } else {
-                    console.log("[PopMenu] Pot request failed after retries: " + err);
-                    showConnError();
-                }
-            });
-        });
-    };
-
-    if (isAppRunning(POT_BUNDLE_ID)) {
-        postPotText(url, text).catch(() => {
-            // App may still be initializing its local HTTP server
-            retryPost(4, 0.35);
-        });
-        return;
-    }
-
-    launchAppByBundleID(POT_BUNDLE_ID).then((ok) => {
-        if (!ok) {
-            showToast(t("Unable to launch Pot", "無法啟動 Pot"));
-            return;
-        }
-        retryPost(12, 0.35);
     });
 }
 
@@ -1272,14 +1215,6 @@ function buildSingleActionMenuItem(id, ctx) {
                 icon: makeAppIcon("com.hezongyidev.Bob", "character.bubble"),
                 shortcut: "B",
                 fn: () => translateWithBob(text),
-            };
-
-        case "pot":
-            return {
-                title: t("Pot Translate", "Pot 翻譯"),
-                icon: makeAppIcon("com.pot-app.desktop", "globe"),
-                shortcut: "T",
-                fn: () => translateWithPot(text),
             };
 
         case "easydict":
@@ -1968,7 +1903,6 @@ function handlePrefsMessage(body) {
             "uiFontSize",
             "zhConverterEngine",
             "updateCheckMode",
-            "potPort",
             "excludedApps",
         ]);
         if (allowedKeys.has(payload.key)) {
