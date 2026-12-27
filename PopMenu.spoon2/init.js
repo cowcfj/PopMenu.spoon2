@@ -433,6 +433,27 @@ function restorePasteboard(items) {
     } catch (_) {}
 }
 
+function pasteboardChangeCount() {
+    try {
+        return hs.pasteboard.changeCount;
+    } catch (_) {
+        return null;
+    }
+}
+
+function writeTemporaryText(text) {
+    const saved = snapshotPasteboard();
+    if (hs.pasteboard.writeString(text) === false) return null;
+    const writtenCount = pasteboardChangeCount();
+
+    // A later copy wins, even when its plain text is identical.
+    return () => {
+        if (Number.isFinite(writtenCount) && pasteboardChangeCount() === writtenCount) {
+            restorePasteboard(saved);
+        }
+    };
+}
+
 function sendKeyToApp(mods, key, targetApp, delaySec = 0.05) {
     const run = () => {
         try {
@@ -459,8 +480,8 @@ function sendKeyToApp(mods, key, targetApp, delaySec = 0.05) {
 
 function replaceSelection(newText, targetApp) {
     if (typeof newText !== "string") return;
-    const saved = snapshotPasteboard();
-    hs.pasteboard.writeString(newText);
+    const restoreIfUnchanged = writeTemporaryText(newText);
+    if (!restoreIfUnchanged) return;
 
     const doPaste = () => {
         try {
@@ -470,7 +491,7 @@ function replaceSelection(newText, targetApp) {
         } catch (_) {}
         hs.timer.doAfter(0.04, () => {
             hs.eventtap.keyStroke(["cmd"], "v", targetApp || null);
-            hs.timer.doAfter(0.24, () => restorePasteboard(saved));
+            hs.timer.doAfter(0.24, restoreIfUnchanged);
         });
     };
 
@@ -996,10 +1017,10 @@ function pastePlainTextAction(targetApp) {
         showToast(t("Clipboard has no text", "剪貼簿目前沒有文字"));
         return;
     }
-    const saved = snapshotPasteboard();
-    hs.pasteboard.writeString(plain);
+    const restoreIfUnchanged = writeTemporaryText(plain);
+    if (!restoreIfUnchanged) return;
     sendKeyToApp(["cmd"], "v", targetApp, 0.05);
-    hs.timer.doAfter(0.28, () => restorePasteboard(saved));
+    hs.timer.doAfter(0.28, restoreIfUnchanged);
 }
 
 // ---------------------------------------------------------------------------

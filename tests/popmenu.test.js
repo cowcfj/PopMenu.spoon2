@@ -68,13 +68,14 @@ function startSpoon(t, settings) {
         if (previousPoint === undefined) delete globalThis.HSPoint;
         else globalThis.HSPoint = previousPoint;
     });
+    let changeCount = 0;
     const board = {
         items: [{ [textType]: "original", "public.html": "<b>original</b>" }],
-        changeCount: 0,
+        get changeCount() { return changeCount; },
         readItems: () => structuredClone(board.items),
         readString: () => board.items[0]?.[textType] ?? null,
         readHTML: () => board.items[0]?.["public.html"] ?? null,
-        writeItems(items) { board.items = structuredClone(items); board.changeCount++; return true; },
+        writeItems(items) { board.items = structuredClone(items); changeCount++; return true; },
         writeString: (text) => board.writeItems([{ [textType]: text }]),
         clear: () => board.writeItems([]),
     };
@@ -295,4 +296,87 @@ test("capture: denied Event Posting never simulates copy", (t) => {
     env.advance(400);
     assert.deepEqual(env.keys, []);
     assert.equal(env.badgeShows, 0);
+});
+
+function runPasteAction(env, action) {
+    env.selection = action === "replace" ? "selected" : "";
+    env.spoon.triggerMenuViaHotkey();
+    const [items] = env.popups;
+    if (action === "replace") {
+        const changeCase = items.find((item) => item.title === "Change Case");
+        changeCase.menu.find((item) => item.title === "UPPERCASE").fn();
+    } else {
+        items.find((item) => item.shortcut === "P").fn();
+    }
+}
+
+for (const action of ["plain paste", "replace"]) {
+    test(`restore: ${action} preserves a newer copy`, (t) => {
+        const env = startSpoon(t, { useClipboardFallback: false });
+        runPasteAction(env, action);
+        env.advance(150);
+        assert.deepEqual(env.keys, [[["cmd"], "v", "test.A"]]);
+        env.board.writeString("B");
+        env.advance(250);
+        assert.equal(env.board.readString(), "B");
+    });
+
+    test(`restore: ${action} preserves a new copy of the same text with different formatting`, (t) => {
+        const env = startSpoon(t, { useClipboardFallback: false });
+        runPasteAction(env, action);
+        env.advance(150);
+        const newer = [{ [textType]: env.board.readString(), "public.html": "<i>new</i>" }];
+        env.board.writeItems(newer);
+        env.advance(250);
+        assert.deepEqual(env.board.items, newer);
+    });
+
+    test(`restore: ${action} restores all formats when untouched`, (t) => {
+        const env = startSpoon(t, { useClipboardFallback: false });
+        const original = env.board.readItems();
+        runPasteAction(env, action);
+        env.advance(150);
+        assert.deepEqual(env.board.items, [{ [textType]: action === "replace" ? "SELECTED" : "original" }]);
+        env.advance(250);
+        assert.deepEqual(env.board.items, original);
+    });
+}
+
+test("restore: an empty snapshot must not clear a later copy", (t) => {
+    const env = startSpoon(t);
+    env.board.clear();
+    runPasteAction(env, "replace");
+    env.advance(150);
+    env.board.writeString("B");
+    env.advance(250);
+    assert.equal(env.board.readString(), "B");
+});
+
+test("restore: an unavailable change count never authorizes a restore", (t) => {
+    const env = startSpoon(t);
+    Object.defineProperty(env.board, "changeCount", { value: undefined });
+    runPasteAction(env, "replace");
+    env.advance(150);
+    env.board.writeString("B");
+    env.advance(250);
+    assert.equal(env.board.readString(), "B");
+});
+
+test("restore: if reading the change count fails later, skip restoring", (t) => {
+    const env = startSpoon(t);
+    runPasteAction(env, "replace");
+    env.advance(150);
+    env.board.writeString("B");
+    Object.defineProperty(env.board, "changeCount", { get() { throw new Error("unavailable"); } });
+    env.advance(250);
+    assert.equal(env.board.readString(), "B");
+});
+
+test("restore: a failed temporary write never pastes the previous clipboard", (t) => {
+    const env = startSpoon(t);
+    env.board.writeString = () => false;
+    runPasteAction(env, "replace");
+    env.advance(400);
+    assert.deepEqual(env.keys, []);
+    assert.equal(env.board.changeCount, 0);
 });
