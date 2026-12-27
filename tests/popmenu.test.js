@@ -100,6 +100,14 @@ test("preferences: generated inline scripts parse in the WebView", () => {
     }
 });
 
+test("preferences: app picker output includes an accessible searchable dialog", () => {
+    const html = buildPreferencesHTML({ settings: { language: "en" } });
+    assert.match(html, /id="chooseRunningAppsBtn"/);
+    assert.match(html, /<dialog id="runningAppsDialog" aria-labelledby="runningAppsTitle">/);
+    assert.match(html, /id="runningAppsSearchInput"[^>]*type="search"/);
+    assert.match(html, /id="runningAppsList" role="group"/);
+});
+
 function preferencesMessageHarness(t, runningApps, missingIconBundleID = null) {
     const { spoon } = loadSpoon(t);
     const previousImage = globalThis.HSImage;

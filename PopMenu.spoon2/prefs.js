@@ -191,6 +191,32 @@ function buildPreferencesHTML(initialPayload) {
   .text-input:focus { border-color: var(--accent); }
 
   .excluded-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; }
+  #runningAppsDialog {
+    width: min(460px, calc(100vw - 32px)); max-height: min(80vh, 520px); padding: 0;
+    border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--card);
+  }
+  #runningAppsDialog::backdrop { background: rgba(0, 0, 0, 0.42); }
+  .app-picker-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px; border-bottom: 1px solid var(--border); }
+  .app-picker-search { padding: 12px 16px 0; }
+  .app-picker-search .text-input { width: 100%; margin-top: 5px; }
+  .app-picker-list { max-height: 340px; overflow-y: auto; padding: 8px; }
+  .app-picker-row {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px;
+    border: 0; border-radius: 8px; color: var(--text); background: transparent; text-align: left; cursor: pointer;
+  }
+  .app-picker-row:hover:not(:disabled) { background: var(--card-hover); }
+  .app-picker-row:focus-visible, .app-picker-close:focus-visible, #chooseRunningAppsBtn:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .app-picker-search .text-input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+  .app-picker-row:disabled { color: var(--muted); cursor: default; }
+  .app-picker-icon, .app-picker-fallback { width: 32px; height: 32px; flex: 0 0 32px; object-fit: contain; }
+  .app-picker-fallback { display: grid; place-items: center; border-radius: 7px; background: var(--seg-bg); font-size: 19px; }
+  .app-picker-details { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 2px; }
+  .app-picker-name, .app-picker-bundle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app-picker-bundle, .app-picker-added { color: var(--muted); font-size: calc(var(--ui-font-size) * 0.82); }
+  .app-picker-added { flex: 0 0 auto; }
+  .app-picker-close { min-width: 44px; min-height: 44px; }
   .chip {
     display: inline-flex; align-items: center; gap: 5px;
     background: var(--seg-bg); padding: 3px 8px; border-radius: 6px; font-size: calc(var(--ui-font-size) * 0.85);
@@ -373,10 +399,28 @@ function buildPreferencesHTML(initialPayload) {
       <div class="card">
         <div class="excluded-list" id="excludedList"></div>
         <div class="setting-row" style="border-top: 1px solid var(--border);">
+          <button class="btn" id="chooseRunningAppsBtn" type="button" data-i18n="chooseRunningAppsBtn">Choose a running app…</button>
+        </div>
+        <div class="setting-row">
           <input class="text-input" id="newExcludedInput" type="text" data-i18n-placeholder="excludedPlaceholder" placeholder="Enter Bundle ID, e.g. com.apple.Terminal" style="flex:1;" />
           <button class="btn" id="addExcludedBtn" data-i18n="addBtn">Add</button>
         </div>
       </div>
+      <dialog id="runningAppsDialog" aria-labelledby="runningAppsTitle">
+        <div class="app-picker-header">
+          <div>
+            <div class="setting-label" id="runningAppsTitle" data-i18n="runningAppsTitle">Choose an app</div>
+            <div class="setting-sub" data-i18n="runningAppsSub"></div>
+          </div>
+          <button class="btn app-picker-close" id="closeRunningAppsDialogBtn" type="button" data-i18n="runningAppsClose">Close</button>
+        </div>
+        <div class="app-picker-search">
+          <label class="setting-label" for="runningAppsSearchInput" data-i18n="runningAppsSearchLabel">Search apps</label>
+          <input class="text-input" id="runningAppsSearchInput" type="search" data-i18n-placeholder="runningAppsSearchPlaceholder" placeholder="Search by app name or Bundle ID" />
+        </div>
+        <div class="app-picker-list" id="runningAppsList" role="group" aria-labelledby="runningAppsTitle"></div>
+        <div class="empty" id="runningAppsEmpty" role="status" hidden></div>
+      </dialog>
 
       <div class="section-title" data-i18n="secBackup">Backup</div>
       <div class="card">
@@ -479,6 +523,15 @@ function buildPreferencesHTML(initialPayload) {
       secExcluded: "Apps excluded from the automatic badge",
       excludedSub: "These apps will not show the badge automatically. You can still use the hotkey; clipboard fallback follows the global setting.",
       excludedPlaceholder: "Enter Bundle ID, e.g. com.apple.Terminal",
+      chooseRunningAppsBtn: "Choose a running app…",
+      runningAppsTitle: "Choose an app",
+      runningAppsSub: "Select an app to stop showing its badge automatically.",
+      runningAppsSearchLabel: "Search apps",
+      runningAppsSearchPlaceholder: "Search by app name or Bundle ID",
+      runningAppsEmpty: "No matching running apps.",
+      runningAppsUnavailable: "Could not load running apps.",
+      runningAppsAlreadyAdded: "Already excluded",
+      runningAppsClose: "Close",
       addBtn: "Add",
       removeTitle: "Remove",
       secBackup: "Backup",
@@ -585,6 +638,15 @@ function buildPreferencesHTML(initialPayload) {
       secExcluded: "自動小按鈕排除 APP",
       excludedSub: "這些 App 不會因選字自動顯示小按鈕，但仍可使用快捷鍵開啟選單。剪貼簿備援依全域設定。",
       excludedPlaceholder: "輸入 Bundle ID，例如 com.apple.Terminal",
+      chooseRunningAppsBtn: "選擇正在執行的 App…",
+      runningAppsTitle: "選擇 App",
+      runningAppsSub: "選取 App 後，該 App 不會再自動顯示小按鈕。",
+      runningAppsSearchLabel: "搜尋 App",
+      runningAppsSearchPlaceholder: "依 App 名稱或 Bundle ID 搜尋",
+      runningAppsEmpty: "找不到符合的執行中 App。",
+      runningAppsUnavailable: "無法載入執行中的 App。",
+      runningAppsAlreadyAdded: "已排除",
+      runningAppsClose: "關閉",
       addBtn: "加入",
       removeTitle: "移除",
       secBackup: "設定備份",
@@ -645,6 +707,7 @@ function buildPreferencesHTML(initialPayload) {
   INITIAL.actionDefs.forEach(d => { defsById[d.id] = d; });
   let settings = INITIAL.settings;
   let searchQuery = "";
+  let runningApps = [];
   let scannedShortcuts = null;
   let shortcutsError = "";
   let shortcutsLoading = false;
@@ -870,6 +933,72 @@ function buildPreferencesHTML(initialPayload) {
     });
   }
 
+  function renderRunningApps() {
+    const list = document.getElementById("runningAppsList");
+    const empty = document.getElementById("runningAppsEmpty");
+    const query = document.getElementById("runningAppsSearchInput").value.trim().toLowerCase();
+    const excluded = new Set(settings.autoBadgeExcludedApps || []);
+    const matching = runningApps.filter((app) =>
+      app.name.toLowerCase().includes(query) || app.bundleID.toLowerCase().includes(query)
+    );
+    list.textContent = "";
+    empty.hidden = matching.length > 0;
+    if (!matching.length) empty.textContent = tr("runningAppsEmpty");
+
+    matching.forEach((app) => {
+      const alreadyExcluded = excluded.has(app.bundleID);
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "app-picker-row";
+      row.disabled = alreadyExcluded;
+      if (app.iconDataURL) {
+        const icon = document.createElement("img");
+        icon.className = "app-picker-icon";
+        icon.alt = "";
+        icon.src = app.iconDataURL;
+        row.appendChild(icon);
+      } else {
+        const fallback = document.createElement("span");
+        fallback.className = "app-picker-fallback";
+        fallback.setAttribute("aria-hidden", "true");
+        fallback.textContent = "▣";
+        row.appendChild(fallback);
+      }
+
+      const details = document.createElement("span");
+      details.className = "app-picker-details";
+      const name = document.createElement("span");
+      name.className = "app-picker-name";
+      name.textContent = app.name;
+      const bundleID = document.createElement("span");
+      bundleID.className = "app-picker-bundle";
+      bundleID.textContent = app.bundleID;
+      details.appendChild(name);
+      details.appendChild(bundleID);
+      row.appendChild(details);
+      if (alreadyExcluded) {
+        const added = document.createElement("span");
+        added.className = "app-picker-added";
+        added.textContent = tr("runningAppsAlreadyAdded");
+        row.appendChild(added);
+      }
+
+      row.addEventListener("click", async () => {
+        if ((settings.autoBadgeExcludedApps || []).includes(app.bundleID)) return;
+        const next = [...(settings.autoBadgeExcludedApps || []), app.bundleID];
+        await send("updateSetting", { key: "autoBadgeExcludedApps", value: next });
+        if (!(settings.autoBadgeExcludedApps || []).includes(app.bundleID)) {
+          flashStatus(tr("statusExcludedProtected"));
+          return;
+        }
+        document.getElementById("runningAppsDialog").close();
+        renderGeneral();
+        flashStatus(tr("statusAddedExcluded"));
+      });
+      list.appendChild(row);
+    });
+  }
+
   function renderShortcuts() {
     const listEl = document.getElementById("shortcutsList");
     const statusEl = document.getElementById("shortcutsStatus");
@@ -1057,6 +1186,39 @@ function buildPreferencesHTML(initialPayload) {
     document.getElementById("optAutoHideVal").textContent = v.toFixed(1) + tr("autoHideUnit");
     await send("updateSetting", { key: "badgeAutoHideSeconds", value: v });
   });
+  document.getElementById("chooseRunningAppsBtn").addEventListener("click", async (e) => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    const reply = await send("listRunningApps", {});
+    button.disabled = false;
+    if (!reply || !reply.ok || !Array.isArray(reply.apps)) {
+      flashStatus((reply && reply.error) || tr("runningAppsUnavailable"));
+      return;
+    }
+    runningApps = reply.apps.filter((app) =>
+      app && typeof app.name === "string" && typeof app.bundleID === "string"
+    );
+    const dialog = document.getElementById("runningAppsDialog");
+    const search = document.getElementById("runningAppsSearchInput");
+    search.value = "";
+    renderRunningApps();
+    try {
+      dialog.showModal();
+      search.focus();
+    } catch (err) {
+      console.error(err);
+      flashStatus(tr("runningAppsUnavailable"));
+    }
+  });
+  document.getElementById("closeRunningAppsDialogBtn").addEventListener("click", () => {
+    document.getElementById("runningAppsDialog").close();
+  });
+  document.getElementById("runningAppsDialog").addEventListener("close", () => {
+    document.getElementById("runningAppsSearchInput").value = "";
+    document.getElementById("chooseRunningAppsBtn").focus();
+  });
+  document.getElementById("runningAppsSearchInput").addEventListener("input", renderRunningApps);
+
   document.getElementById("addExcludedBtn").addEventListener("click", async () => {
     const input = document.getElementById("newExcludedInput");
     const bid = input.value.trim();
