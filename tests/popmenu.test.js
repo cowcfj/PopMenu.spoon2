@@ -81,7 +81,7 @@ function startSpoon(t, settings) {
     };
     const env = {
         spoon, board,
-        front: { bundleID: "test.A", isRunning: true, isActive: true },
+        front: { pid: 101, bundleID: "test.A", isRunning: true, isActive: true },
         activate(app, notify = true) {
             env.front.isActive = false;
             env.front = app;
@@ -94,6 +94,7 @@ function startSpoon(t, settings) {
         },
         axReads: [],
         badgeShows: 0,
+        badgeVisible: false,
         selection: "",
         popups: [],
         keys: [],
@@ -137,8 +138,9 @@ function startSpoon(t, settings) {
         },
         canvas: { create: () => ({
             level: noop, behaviorList: noop, clickActivating: noop, appendElements: noop,
-            mouseCallback: noop, replaceElements: noop, setFrame: noop, hide: noop, destroy: noop,
-            show: () => { env.badgeShows++; },
+            mouseCallback: noop, replaceElements: noop, setFrame: noop, destroy: noop,
+            show: () => { env.badgeShows++; env.badgeVisible = true; },
+            hide: () => { env.badgeVisible = false; },
         }) },
         pasteboard: board,
         permissions: { checkAccessibility: () => true, checkEventPosting: () => true },
@@ -199,15 +201,60 @@ test("menu: copy still uses selected text", (t) => {
     assert.equal(env.board.readString(), "selected");
 });
 
-for (const mode of ["switch", "switch back", "missed event", "exit"]) {
+test("capture: a late activation from the same process keeps a pending drag", (t) => {
+    const env = startSpoon(t);
+    env.selection = "selected";
+    env.drag();
+    env.advance(50);
+    env.onActivate({ ...env.front });
+    env.advance(60);
+    assert.equal(env.badgeShows, 1);
+    assert.deepEqual(env.keys, []);
+});
+
+test("capture: a visible badge survives only its own process activating", (t) => {
+    const env = startSpoon(t);
+    env.selection = "selected";
+    env.drag();
+    env.advance(110);
+    env.onActivate({ ...env.front });
+    assert.equal(env.badgeVisible, true);
+    env.activate({ ...env.front, pid: 202 });
+    assert.equal(env.badgeVisible, false);
+});
+
+for (const mode of ["drag", "hotkey"]) {
+    test(`capture: a late activation from the same process keeps clipboard fallback (${mode})`, (t) => {
+        const env = startSpoon(t);
+        const original = env.board.readItems();
+        if (mode === "drag") {
+            env.drag();
+            env.advance(110);
+        } else {
+            env.spoon.triggerMenuViaHotkey();
+        }
+        env.advance(10);
+        env.onActivate({ ...env.front });
+        env.board.writeString("captured");
+        env.advance(15);
+        assert.deepEqual(env.keys, [[["cmd"], "c", "test.A"]]);
+        if (mode === "drag") assert.equal(env.badgeShows, 1);
+        else assert.ok(env.popups[0]?.some((item) => item.title === "Search: captured"));
+        assert.deepEqual(env.board.items, original);
+    });
+}
+
+for (const mode of ["switch", "switch back", "same bundle", "unknown activation", "missed event", "exit"]) {
     test(`capture: cancels a delayed drag before reading AX or posting keys (${mode})`, (t) => {
         const env = startSpoon(t);
         const source = env.front;
         env.drag();
         env.advance(50);
         if (mode === "exit") source.isRunning = false;
-        else env.activate({ bundleID: "test.B", isRunning: true }, mode !== "missed event");
-        if (mode === "switch back") {
+        else if (mode === "unknown activation") env.onActivate(null);
+        else if (mode === "same bundle") env.activate({ ...source, pid: 202 });
+        else env.activate({ pid: 202, bundleID: "test.B", isRunning: true }, mode !== "missed event");
+        if (mode === "switch back" || mode === "same bundle") {
             env.advance(30);
             env.activate(source);
         }
@@ -218,7 +265,7 @@ for (const mode of ["switch", "switch back", "missed event", "exit"]) {
     });
 }
 
-for (const mode of ["hotkey", "drag", "missed event", "stop"]) {
+for (const mode of ["hotkey", "drag", "switch back", "missed event", "stop"]) {
     test(`capture: abandoned polling leaves another copy untouched (${mode})`, (t) => {
         const env = startSpoon(t);
         if (mode === "drag") {
@@ -228,9 +275,11 @@ for (const mode of ["hotkey", "drag", "missed event", "stop"]) {
             env.spoon.triggerMenuViaHotkey();
         }
         env.advance(10);
+        const source = env.front;
         if (mode === "stop") env.spoon.stop();
-        else env.activate({ bundleID: "test.B", isRunning: true }, mode !== "missed event");
+        else env.activate({ pid: 202, bundleID: "test.B", isRunning: true }, mode !== "missed event");
         env.board.writeString("B-copy");
+        if (mode === "switch back") env.activate(source);
         env.advance(300);
         assert.deepEqual(env.keys, [[["cmd"], "c", "test.A"]]);
         assert.equal(env.board.readString(), "B-copy");
@@ -241,7 +290,7 @@ for (const mode of ["hotkey", "drag", "missed event", "stop"]) {
 
 test("capture: a focus change during AX lookup discards the result", (t) => {
     const env = startSpoon(t);
-    const other = { bundleID: "test.B", isRunning: true };
+    const other = { pid: 202, bundleID: "test.B", isRunning: true };
     globalThis.hs.ax.focusedElement = () => ({ attributeValue() {
         env.activate(other, false);
         return "stale";
@@ -252,7 +301,7 @@ test("capture: a focus change during AX lookup discards the result", (t) => {
 
 test("capture: a focus change during clipboard snapshot cancels copy", (t) => {
     const env = startSpoon(t);
-    const other = { bundleID: "test.B", isRunning: true };
+    const other = { pid: 202, bundleID: "test.B", isRunning: true };
     env.board.readItems = () => { env.activate(other, false); return []; };
     env.spoon.triggerMenuViaHotkey();
     assert.deepEqual(env.keys, []);
