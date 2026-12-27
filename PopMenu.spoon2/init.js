@@ -1984,6 +1984,33 @@ function handlePrefsMessage(body) {
             saveSettings();
             refreshStatusBar();
         }
+    } else if (type === "listRunningApps") {
+        let runningApps;
+        try {
+            runningApps = hs.application.runningApplications();
+        } catch (err) {
+            console.log("[PopMenu] Failed to list running applications: " + err);
+            return { ok: false, error: t("Unable to list running apps", "無法列出執行中的 App"), apps: [] };
+        }
+        const seen = new Set();
+        const apps = (Array.isArray(runningApps) ? runningApps : [])
+            .filter((app) => app && (app.kind === "standard" || app.kind === "accessory"))
+            .map((app) => {
+                const name = typeof app.name === "string" ? app.name.trim() : "";
+                const bundleID = typeof app.bundleID === "string" ? app.bundleID.trim() : "";
+                if (!name || !bundleID || isSystemExcludedApp(bundleID) || seen.has(bundleID)) return null;
+                seen.add(bundleID);
+                let iconDataURL = "";
+                try {
+                    const icon = HSImage.fromAppBundle(bundleID);
+                    const dataURL = icon && icon.toDataURL("png");
+                    if (typeof dataURL === "string") iconDataURL = dataURL;
+                } catch (_) {}
+                return { name, bundleID, iconDataURL };
+            })
+            .filter(Boolean)
+            .sort((a, b) => a.name.localeCompare(b.name));
+        return { ok: true, apps };
     } else if (type === "enableAll") {
         ACTION_DEFS.forEach((d) => {
             state.settings.actionEnabled[d.id] = true;

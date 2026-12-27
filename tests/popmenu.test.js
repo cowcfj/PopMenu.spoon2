@@ -100,6 +100,76 @@ test("preferences: generated inline scripts parse in the WebView", () => {
     }
 });
 
+function preferencesMessageHarness(t, runningApps, missingIconBundleID = null) {
+    const { spoon } = loadSpoon(t);
+    const previousImage = globalThis.HSImage;
+    globalThis.HSImage = {
+        fromAppBundle(bundleID) {
+            if (bundleID === missingIconBundleID) throw new Error("icon unavailable");
+            return { toDataURL: (format) => `data:image/${format};base64,${bundleID}` };
+        },
+    };
+    t.after(() => {
+        if (previousImage === undefined) delete globalThis.HSImage;
+        else globalThis.HSImage = previousImage;
+    });
+
+    let handler;
+    const webview = {
+        onMessage(name, callback) { assert.equal(name, "popmenu"); handler = callback; return this; },
+        loadHTML() { return this; },
+        removeMessageHandler: noop,
+    };
+    const window = {
+        titled() { return this; }, windowTitle() { return this; }, closable() { return this; },
+        miniaturizable() { return this; }, allowResize() { return this; }, allowKeyboardFocus() { return this; },
+        level() { return this; }, webview() { return this; }, onHide() { return this; }, show() { return this; }, destroy: noop,
+    };
+    Object.assign(globalThis.hs, {
+        fs: { exists: () => false },
+        screen: { main: () => ({ frame: { x: 0, y: 0, w: 1000, h: 800 } }), primary: noop },
+        application: { runningApplications: () => runningApps, matchingBundleID: () => null },
+        ui: { webview: () => webview, window: () => window },
+    });
+    spoon.openPreferencesWindow();
+    return (body) => handler(body);
+}
+
+test("preferences: lists selectable running apps", (t) => {
+    const message = preferencesMessageHarness(t, [
+        { name: "Safari", bundleID: "com.apple.Safari", kind: "standard" },
+        { name: "Finder", bundleID: "com.apple.finder", kind: "standard" },
+        { name: "Menu Helper", bundleID: "com.example.helper", kind: "accessory" },
+        { name: "Background Service", bundleID: "com.example.service", kind: "background" },
+        { name: "No Bundle", bundleID: null, kind: "standard" },
+        { name: "Empty Bundle", bundleID: "  ", kind: "standard" },
+        { name: "  ", bundleID: "com.example.no-name", kind: "standard" },
+        { name: "Protected", bundleID: "net.tenshu.Hammerspoon-2", kind: "standard" },
+        { name: "Safari Duplicate", bundleID: "com.apple.Safari", kind: "standard" },
+    ]);
+    const reply = message({ type: "listRunningApps" });
+    assert.equal(reply.ok, true);
+    assert.deepEqual(reply.apps.map((app) => [app.name, app.bundleID]), [
+        ["Finder", "com.apple.finder"],
+        ["Menu Helper", "com.example.helper"],
+        ["Safari", "com.apple.Safari"],
+    ]);
+    assert.equal(reply.apps[0].iconDataURL, "data:image/png;base64,com.apple.finder");
+});
+
+test("preferences: missing app icons use an empty icon URL without failing the list", (t) => {
+    const message = preferencesMessageHarness(t, [
+        { name: "Finder", bundleID: "com.apple.finder", kind: "standard" },
+        { name: "No Icon", bundleID: "com.example.noicon", kind: "standard" },
+    ], "com.example.noicon");
+    const reply = message({ type: "listRunningApps" });
+    assert.equal(reply.ok, true);
+    assert.deepEqual(reply.apps.map((app) => app.iconDataURL), [
+        "data:image/png;base64,com.apple.finder",
+        "",
+    ]);
+});
+
 const textType = "public.utf8-plain-text";
 
 function startSpoon(t, settings) {
