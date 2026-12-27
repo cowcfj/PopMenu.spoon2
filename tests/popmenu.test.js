@@ -58,11 +58,41 @@ test("settings: ignores malformed orders, unknown IDs and non-string IDs", (t) =
     }
 });
 
+const textType = "public.utf8-plain-text";
+
 function startSpoon(t, settings) {
     const { spoon } = loadSpoon(t, settings);
+    const previousPoint = globalThis.HSPoint;
+    globalThis.HSPoint = class { constructor(x, y) { this.x = x; this.y = y; } };
+    t.after(() => {
+        if (previousPoint === undefined) delete globalThis.HSPoint;
+        else globalThis.HSPoint = previousPoint;
+    });
+    const board = {
+        items: [{ [textType]: "original", "public.html": "<b>original</b>" }],
+        changeCount: 0,
+        readItems: () => structuredClone(board.items),
+        readString: () => board.items[0]?.[textType] ?? null,
+        readHTML: () => board.items[0]?.["public.html"] ?? null,
+        writeItems(items) { board.items = structuredClone(items); board.changeCount++; return true; },
+        writeString: (text) => board.writeItems([{ [textType]: text }]),
+        clear: () => board.writeItems([]),
+    };
     const env = {
-        spoon,
+        spoon, board,
         front: { bundleID: "test.A", isRunning: true, isActive: true },
+        activate(app, notify = true) {
+            env.front.isActive = false;
+            env.front = app;
+            app.isActive = true;
+            if (notify) env.onActivate(app);
+        },
+        drag() {
+            env.watcher({ code: 1, location: { x: 10, y: 100 } });
+            env.watcher({ code: 2, location: { x: 100, y: 100 }, flags: [] });
+        },
+        axReads: [],
+        badgeShows: 0,
         selection: "",
         popups: [],
         keys: [],
@@ -88,10 +118,28 @@ function startSpoon(t, settings) {
                 return timer;
             },
         },
-        application: { frontmost: () => env.front, on: noop, off: noop },
-        mouse: { absolutePosition: () => ({ x: 100, y: 100 }) },
-        ax: { focusedElement: () => ({ attributeValue: () => env.selection }) },
-        pasteboard: { writeString: (text) => { env.copied = text; } },
+        application: {
+            frontmost: () => env.front,
+            on: (event, callback) => { if (event === "didActivate") env.onActivate = callback; },
+            off: noop,
+        },
+        mouse: {
+            absolutePosition: () => ({ x: 100, y: 100 }),
+            getCurrentScreen: () => ({ frame: { x: 0, y: 0, w: 1440, h: 900 } }),
+        },
+        ax: {
+            focusedElement() {
+                env.axReads.push(env.front.bundleID);
+                return { attributeValue: () => env.selection };
+            },
+            elementAtPoint: () => null,
+        },
+        canvas: { create: () => ({
+            level: noop, behaviorList: noop, clickActivating: noop, appendElements: noop,
+            mouseCallback: noop, replaceElements: noop, setFrame: noop, hide: noop, destroy: noop,
+            show: () => { env.badgeShows++; },
+        }) },
+        pasteboard: board,
         permissions: { checkAccessibility: () => true, checkEventPosting: () => true },
         menubar: { create: () => ({
             setMenu: noop, show: noop, setIcon: noop, setTooltip: noop, destroy: noop,
@@ -99,7 +147,9 @@ function startSpoon(t, settings) {
         }) },
         hotkey: { bind: () => ({ disable: noop }) },
         eventtap: {
-            eventTypes: {}, addWatcher: () => ({ start: noop }), removeWatcher: noop,
+            eventTypes: { leftMouseDown: 1, leftMouseUp: 2 },
+            addWatcher: (types, fn) => { env.watcher = fn; return { start: noop }; },
+            removeWatcher: noop, doubleClickInterval: () => 0.5,
             keyStroke: (mods, key, app) => env.keys.push([mods, key, app?.bundleID]),
         },
     });
@@ -145,5 +195,104 @@ test("menu: copy still uses selected text", (t) => {
     env.selection = "selected";
     env.spoon.triggerMenuViaHotkey();
     env.popups[0].find((item) => item.shortcut === "C").fn();
-    assert.equal(env.copied, "selected");
+    assert.equal(env.board.readString(), "selected");
+});
+
+for (const mode of ["switch", "switch back", "missed event", "exit"]) {
+    test(`capture: cancels a delayed drag before reading AX or posting keys (${mode})`, (t) => {
+        const env = startSpoon(t);
+        const source = env.front;
+        env.drag();
+        env.advance(50);
+        if (mode === "exit") source.isRunning = false;
+        else env.activate({ bundleID: "test.B", isRunning: true }, mode !== "missed event");
+        if (mode === "switch back") {
+            env.advance(30);
+            env.activate(source);
+        }
+        env.advance(400);
+        assert.deepEqual(env.keys, []);
+        assert.deepEqual(env.axReads, []);
+        assert.equal(env.badgeShows, 0);
+    });
+}
+
+for (const mode of ["hotkey", "drag", "missed event", "stop"]) {
+    test(`capture: abandoned polling leaves another copy untouched (${mode})`, (t) => {
+        const env = startSpoon(t);
+        if (mode === "drag") {
+            env.drag();
+            env.advance(110);
+        } else {
+            env.spoon.triggerMenuViaHotkey();
+        }
+        env.advance(10);
+        if (mode === "stop") env.spoon.stop();
+        else env.activate({ bundleID: "test.B", isRunning: true }, mode !== "missed event");
+        env.board.writeString("B-copy");
+        env.advance(300);
+        assert.deepEqual(env.keys, [[["cmd"], "c", "test.A"]]);
+        assert.equal(env.board.readString(), "B-copy");
+        assert.equal(env.popups.length, 0);
+        assert.equal(env.badgeShows, 0);
+    });
+}
+
+test("capture: a focus change during AX lookup discards the result", (t) => {
+    const env = startSpoon(t);
+    const other = { bundleID: "test.B", isRunning: true };
+    globalThis.hs.ax.focusedElement = () => ({ attributeValue() {
+        env.activate(other, false);
+        return "stale";
+    } });
+    env.spoon.triggerMenuViaHotkey();
+    assert.equal(env.popups.length, 0);
+});
+
+test("capture: a focus change during clipboard snapshot cancels copy", (t) => {
+    const env = startSpoon(t);
+    const other = { bundleID: "test.B", isRunning: true };
+    env.board.readItems = () => { env.activate(other, false); return []; };
+    env.spoon.triggerMenuViaHotkey();
+    assert.deepEqual(env.keys, []);
+});
+
+test("capture: a drag with AX selection needs no clipboard fallback", (t) => {
+    const env = startSpoon(t);
+    env.selection = "selected";
+    env.drag();
+    env.advance(110);
+    assert.equal(env.badgeShows, 1);
+    assert.deepEqual(env.keys, []);
+});
+
+test("capture: same-app fallback restores formatted clipboard and uses the captured text", (t) => {
+    const env = startSpoon(t);
+    const original = env.board.readItems();
+    env.spoon.triggerMenuViaHotkey();
+    env.board.writeString("captured");
+    env.advance(25);
+    assert.deepEqual(env.keys, [[["cmd"], "c", "test.A"]]);
+    assert.deepEqual(env.board.items, original);
+    assert.ok(env.popups[0].some((item) => item.title === "Search: captured"));
+});
+
+test("capture: no selection after 250 ms opens the hotkey menu once", (t) => {
+    const env = startSpoon(t);
+    env.spoon.triggerMenuViaHotkey();
+    env.advance(249);
+    assert.equal(env.popups.length, 0);
+    env.advance(1);
+    assert.equal(env.popups[0][0].title, "(No text selected)");
+    env.advance(300);
+    assert.equal(env.popups.length, 1);
+});
+
+test("capture: denied Event Posting never simulates copy", (t) => {
+    const env = startSpoon(t);
+    globalThis.hs.permissions.checkEventPosting = () => false;
+    env.drag();
+    env.advance(400);
+    assert.deepEqual(env.keys, []);
+    assert.equal(env.badgeShows, 0);
 });

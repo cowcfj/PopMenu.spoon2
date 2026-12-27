@@ -1029,10 +1029,19 @@ function isCursorOverChrome(pos) {
     return false;
 }
 
-function captureSelection(pos, allowClipboardFallback, callback, downPos) {
+function isCaptureTargetActive(app) {
+    try {
+        return !!(app && app.isRunning && app.isActive);
+    } catch (_) {
+        return false;
+    }
+}
+
+function captureSelection(pos, allowClipboardFallback, callback, downPos, targetApp) {
     stopTimer("fallbackPollTimer");
-    const targetApp = hs.application.frontmost();
-    const bundleID = targetApp ? targetApp.bundleID : null;
+    // Cancellation is not an empty selection: callback(null) opens the hotkey menu.
+    if (!isCaptureTargetActive(targetApp)) return;
+    const bundleID = targetApp.bundleID;
 
     if (bundleID && (state.settings.excludedApps || []).includes(bundleID)) {
         console.log("[PopMenu] Skipped excluded app: " + bundleID);
@@ -1041,6 +1050,7 @@ function captureSelection(pos, allowClipboardFallback, callback, downPos) {
     }
 
     const axText = readSelectionViaAX();
+    if (!isCaptureTargetActive(targetApp)) return;
     if (axText) {
         callback({ text: axText, html: null, targetApp, pos });
         return;
@@ -1074,17 +1084,20 @@ function captureSelection(pos, allowClipboardFallback, callback, downPos) {
 
     const savedItems = snapshotPasteboard();
     const beforeCount = hs.pasteboard.changeCount;
-    hs.eventtap.keyStroke(["cmd"], "c", targetApp || null);
+    if (!isCaptureTargetActive(targetApp)) return;
+    hs.eventtap.keyStroke(["cmd"], "c", targetApp);
 
     // Poll every 25 ms up to 250 ms (stops immediately once pasteboard updates)
     const maxAttempts = 10;
     let attempts = 0;
     const poll = () => {
+        state.fallbackPollTimer = null;
+        if (!isCaptureTargetActive(targetApp)) return;
         attempts += 1;
         if (hs.pasteboard.changeCount !== beforeCount) {
-            state.fallbackPollTimer = null;
             const text = hs.pasteboard.readString();
             const html = hs.pasteboard.readHTML();
+            if (!isCaptureTargetActive(targetApp)) return;
             restorePasteboard(savedItems);
             if (typeof text === "string" && text.trim().length > 0) {
                 callback({ text, html, targetApp, pos });
@@ -1095,7 +1108,6 @@ function captureSelection(pos, allowClipboardFallback, callback, downPos) {
             return;
         }
         if (attempts >= maxAttempts) {
-            state.fallbackPollTimer = null;
             console.log("[PopMenu] Clipboard fallback timed out (250 ms) in " + bundleID);
             callback(null);
             return;
@@ -2107,6 +2119,7 @@ function startEventWatcher() {
 
                 if (!isSelectionGesture) return;
 
+                const sourceApp = hs.application.frontmost();
                 stopTimer("captureTimer");
                 stopTimer("fallbackPollTimer");
                 state.captureTimer = hs.timer.doAfter(0.11, () => {
@@ -2116,7 +2129,7 @@ function startEventWatcher() {
                         if (session && !state.menuOpen) {
                             showBadgeNearCursor(session);
                         }
-                    }, downPos);
+                    }, downPos, sourceApp);
                 });
             }
         },
@@ -2368,17 +2381,11 @@ function setupStatusMenuBar() {
 
 function triggerMenuViaHotkey() {
     hideBadge();
+    const targetApp = hs.application.frontmost();
     const pos = hs.mouse.absolutePosition();
     captureSelection(pos, true, (session) => {
-        openPopupMenu(
-            session || {
-                text: "",
-                html: null,
-                targetApp: hs.application.frontmost(),
-                pos,
-            }
-        );
-    });
+        openPopupMenu(session || { text: "", html: null, targetApp, pos });
+    }, null, targetApp);
 }
 
 // ---------------------------------------------------------------------------
@@ -2444,6 +2451,8 @@ function start() {
     );
 
     state.appListener = () => {
+        stopTimer("captureTimer");
+        stopTimer("fallbackPollTimer");
         if (state.badgeShowing) hideBadge();
     };
     try {
