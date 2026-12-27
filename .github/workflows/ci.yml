@@ -17,6 +17,8 @@ jobs:
         run: |
           node --check PopMenu.spoon2/init.js
           node --check PopMenu.spoon2/prefs.js
+      - name: Run PopMenu regression tests
+        run: node --test tests/popmenu.test.js
       - name: Validate spoon.json
         run: |
           node -e '

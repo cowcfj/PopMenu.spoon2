@@ -145,15 +145,12 @@ function mergeSettings(saved) {
     }
     merged.actionEnabled = nextEnabled;
 
-    // Reconcile actionOrder (drop removed IDs, append any newly added IDs)
-    const validSavedOrder = Array.isArray(saved.actionOrder)
-        ? saved.actionOrder.filter((id) => !!ACTION_DEF_MAP[id])
+    // Each known ID can be claimed once; append missing actions in default order.
+    const remaining = new Set(defaults.actionOrder);
+    const savedOrder = Array.isArray(saved.actionOrder)
+        ? saved.actionOrder.filter((id) => remaining.delete(id))
         : [];
-    const seen = new Set(validSavedOrder);
-    defaults.actionOrder.forEach((id) => {
-        if (!seen.has(id)) validSavedOrder.push(id);
-    });
-    merged.actionOrder = validSavedOrder;
+    merged.actionOrder = [...savedOrder, ...remaining];
 
     // Ensure Hammerspoon 2 itself stays excluded
     if (!Array.isArray(merged.excludedApps)) {
@@ -436,6 +433,27 @@ function restorePasteboard(items) {
     } catch (_) {}
 }
 
+function pasteboardChangeCount() {
+    try {
+        return hs.pasteboard.changeCount;
+    } catch (_) {
+        return null;
+    }
+}
+
+function writeTemporaryText(text) {
+    const saved = snapshotPasteboard();
+    if (hs.pasteboard.writeString(text) === false) return null;
+    const writtenCount = pasteboardChangeCount();
+
+    // A later copy wins, even when its plain text is identical.
+    return () => {
+        if (Number.isFinite(writtenCount) && pasteboardChangeCount() === writtenCount) {
+            restorePasteboard(saved);
+        }
+    };
+}
+
 function sendKeyToApp(mods, key, targetApp, delaySec = 0.05) {
     const run = () => {
         try {
@@ -462,8 +480,8 @@ function sendKeyToApp(mods, key, targetApp, delaySec = 0.05) {
 
 function replaceSelection(newText, targetApp) {
     if (typeof newText !== "string") return;
-    const saved = snapshotPasteboard();
-    hs.pasteboard.writeString(newText);
+    const restoreIfUnchanged = writeTemporaryText(newText);
+    if (!restoreIfUnchanged) return;
 
     const doPaste = () => {
         try {
@@ -473,7 +491,7 @@ function replaceSelection(newText, targetApp) {
         } catch (_) {}
         hs.timer.doAfter(0.04, () => {
             hs.eventtap.keyStroke(["cmd"], "v", targetApp || null);
-            hs.timer.doAfter(0.24, () => restorePasteboard(saved));
+            hs.timer.doAfter(0.24, restoreIfUnchanged);
         });
     };
 
@@ -999,10 +1017,10 @@ function pastePlainTextAction(targetApp) {
         showToast(t("Clipboard has no text", "剪貼簿目前沒有文字"));
         return;
     }
-    const saved = snapshotPasteboard();
-    hs.pasteboard.writeString(plain);
+    const restoreIfUnchanged = writeTemporaryText(plain);
+    if (!restoreIfUnchanged) return;
     sendKeyToApp(["cmd"], "v", targetApp, 0.05);
-    hs.timer.doAfter(0.28, () => restorePasteboard(saved));
+    hs.timer.doAfter(0.28, restoreIfUnchanged);
 }
 
 // ---------------------------------------------------------------------------
@@ -1032,10 +1050,19 @@ function isCursorOverChrome(pos) {
     return false;
 }
 
-function captureSelection(pos, allowClipboardFallback, callback, downPos) {
+function isCaptureTargetActive(app) {
+    try {
+        return !!(app && app.isRunning && app.isActive);
+    } catch (_) {
+        return false;
+    }
+}
+
+function captureSelection(pos, allowClipboardFallback, callback, downPos, targetApp) {
     stopTimer("fallbackPollTimer");
-    const targetApp = hs.application.frontmost();
-    const bundleID = targetApp ? targetApp.bundleID : null;
+    // Cancellation is not an empty selection: callback(null) opens the hotkey menu.
+    if (!isCaptureTargetActive(targetApp)) return;
+    const bundleID = targetApp.bundleID;
 
     if (bundleID && (state.settings.excludedApps || []).includes(bundleID)) {
         console.log("[PopMenu] Skipped excluded app: " + bundleID);
@@ -1044,6 +1071,7 @@ function captureSelection(pos, allowClipboardFallback, callback, downPos) {
     }
 
     const axText = readSelectionViaAX();
+    if (!isCaptureTargetActive(targetApp)) return;
     if (axText) {
         callback({ text: axText, html: null, targetApp, pos });
         return;
@@ -1077,17 +1105,20 @@ function captureSelection(pos, allowClipboardFallback, callback, downPos) {
 
     const savedItems = snapshotPasteboard();
     const beforeCount = hs.pasteboard.changeCount;
-    hs.eventtap.keyStroke(["cmd"], "c", targetApp || null);
+    if (!isCaptureTargetActive(targetApp)) return;
+    hs.eventtap.keyStroke(["cmd"], "c", targetApp);
 
     // Poll every 25 ms up to 250 ms (stops immediately once pasteboard updates)
     const maxAttempts = 10;
     let attempts = 0;
     const poll = () => {
+        state.fallbackPollTimer = null;
+        if (!isCaptureTargetActive(targetApp)) return;
         attempts += 1;
         if (hs.pasteboard.changeCount !== beforeCount) {
-            state.fallbackPollTimer = null;
             const text = hs.pasteboard.readString();
             const html = hs.pasteboard.readHTML();
+            if (!isCaptureTargetActive(targetApp)) return;
             restorePasteboard(savedItems);
             if (typeof text === "string" && text.trim().length > 0) {
                 callback({ text, html, targetApp, pos });
@@ -1098,7 +1129,6 @@ function captureSelection(pos, allowClipboardFallback, callback, downPos) {
             return;
         }
         if (attempts >= maxAttempts) {
-            state.fallbackPollTimer = null;
             console.log("[PopMenu] Clipboard fallback timed out (250 ms) in " + bundleID);
             callback(null);
             return;
@@ -1376,6 +1406,8 @@ function buildPopupMenu(session) {
     const hasText = text.trim().length > 0;
     const targetApp = (session && session.targetApp) || hs.application.frontmost();
     const items = [];
+    const enabledMap = state.settings.actionEnabled || {};
+    const order = state.settings.actionOrder || [];
 
     if (hasText) {
         const ctx = {
@@ -1387,8 +1419,6 @@ function buildPopupMenu(session) {
             detectedPath: detectExistingFilePath(text),
         };
 
-        const enabledMap = state.settings.actionEnabled || {};
-        const order = state.settings.actionOrder || [];
         let lastGroup = null;
 
         order.forEach((id) => {
@@ -1409,36 +1439,21 @@ function buildPopupMenu(session) {
         if (items.length === 0) {
             items.push({ title: t("(All actions are disabled)", "（所有動作皆已停用）"), disabled: true });
         }
-
-        items.push({ title: "-" });
-        items.push({
-            title: t("Preferences…", "偏好設定…"),
-            icon: makeSymbolIcon("slider.horizontal.3"),
-            fn: () => openPreferencesWindow(),
-        });
     } else {
         items.push({ title: t("(No text selected)", "（未偵測到選取文字）"), disabled: true });
-        items.push({ title: "-" });
-        items.push({
-            title: t("Paste", "貼上"),
-            icon: makeSymbolIcon("doc.on.clipboard"),
-            shortcut: "V",
-            fn: () => sendKeyToApp(["cmd"], "v", targetApp, 0.04),
-        });
-        items.push({
-            title: t("Paste as Plain Text", "純文字貼上"),
-            icon: makeSymbolIcon("doc.plaintext"),
-            shortcut: "P",
-            fn: () => pastePlainTextAction(targetApp),
-        });
-        items.push({ title: "-" });
-        items.push({
-            title: t("Preferences…", "偏好設定…"),
-            icon: makeSymbolIcon("slider.horizontal.3"),
-            fn: () => openPreferencesWindow(),
-        });
+        const pasteIds = order.filter((id) =>
+            (id === "paste" || id === "paste_plain") && enabledMap[id] !== false
+        );
+        if (pasteIds.length) items.push({ title: "-" });
+        pasteIds.forEach((id) => items.push(buildSingleActionMenuItem(id, { targetApp })));
     }
 
+    items.push({ title: "-" });
+    items.push({
+        title: t("Preferences…", "偏好設定…"),
+        icon: makeSymbolIcon("slider.horizontal.3"),
+        fn: () => openPreferencesWindow(),
+    });
     return items;
 }
 
@@ -2125,6 +2140,7 @@ function startEventWatcher() {
 
                 if (!isSelectionGesture) return;
 
+                const sourceApp = hs.application.frontmost();
                 stopTimer("captureTimer");
                 stopTimer("fallbackPollTimer");
                 state.captureTimer = hs.timer.doAfter(0.11, () => {
@@ -2134,7 +2150,7 @@ function startEventWatcher() {
                         if (session && !state.menuOpen) {
                             showBadgeNearCursor(session);
                         }
-                    }, downPos);
+                    }, downPos, sourceApp);
                 });
             }
         },
@@ -2386,17 +2402,11 @@ function setupStatusMenuBar() {
 
 function triggerMenuViaHotkey() {
     hideBadge();
+    const targetApp = hs.application.frontmost();
     const pos = hs.mouse.absolutePosition();
     captureSelection(pos, true, (session) => {
-        openPopupMenu(
-            session || {
-                text: "",
-                html: null,
-                targetApp: hs.application.frontmost(),
-                pos,
-            }
-        );
-    });
+        openPopupMenu(session || { text: "", html: null, targetApp, pos });
+    }, null, targetApp);
 }
 
 // ---------------------------------------------------------------------------
@@ -2462,6 +2472,8 @@ function start() {
     );
 
     state.appListener = () => {
+        stopTimer("captureTimer");
+        stopTimer("fallbackPollTimer");
         if (state.badgeShowing) hideBadge();
     };
     try {
