@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const spoonPath = require.resolve("../PopMenu.spoon2/init.js");
+const { buildPreferencesHTML } = require("../PopMenu.spoon2/prefs.js");
 const noop = () => {};
 
 function loadSpoon(t, settings = {}) {
@@ -88,6 +89,15 @@ test("settings: prefers and normalizes new automatic badge rules", (t) => {
 
     const defaults = roundTrip({ autoBadgeExcludedApps: "invalid" });
     assert.deepEqual(defaults.autoBadgeExcludedApps, []);
+});
+
+test("preferences: generated inline scripts parse in the WebView", () => {
+    for (const language of ["en", "zh-Hant"]) {
+        const html = buildPreferencesHTML({ settings: { language } });
+        const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
+        assert.ok(scripts.length > 0, language);
+        for (const [, script] of scripts) new Function(script);
+    }
 });
 
 const textType = "public.utf8-plain-text";

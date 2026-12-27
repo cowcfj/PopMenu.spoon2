@@ -522,6 +522,8 @@ function buildPreferencesHTML(initialPayload) {
       statusMenuBarShown: "Menu bar icon shown",
       statusMenuBarHidden: "Menu bar icon hidden",
       statusAddedExcluded: "Added to excluded apps",
+      statusExcludedExists: "App is already excluded",
+      statusExcludedProtected: "This system app cannot be added",
       statusOpeningSave: "Opening save dialog…",
       statusExported: "Exported: ",
       statusExportFailed: "Export failed",
@@ -582,7 +584,7 @@ function buildPreferencesHTML(initialPayload) {
       rescanBtn: "重新掃描",
       secExcluded: "自動小按鈕排除 APP",
       excludedSub: "這些 App 不會因選字自動顯示小按鈕，但仍可使用快捷鍵開啟選單。剪貼簿備援依全域設定。",
-      excludedPlaceholder: "輸入 Bundle ID，例如 com.apple.Terminal",,
+      excludedPlaceholder: "輸入 Bundle ID，例如 com.apple.Terminal",
       addBtn: "加入",
       removeTitle: "移除",
       secBackup: "設定備份",
@@ -626,6 +628,8 @@ function buildPreferencesHTML(initialPayload) {
       statusMenuBarShown: "已顯示選單列圖示",
       statusMenuBarHidden: "已隱藏選單列圖示",
       statusAddedExcluded: "已加入排除清單",
+      statusExcludedExists: "此 App 已在排除清單中",
+      statusExcludedProtected: "系統 App 無法加入此清單",
       statusOpeningSave: "正在開啟儲存對話框…",
       statusExported: "已匯出：",
       statusExportFailed: "匯出失敗",
@@ -1057,8 +1061,16 @@ function buildPreferencesHTML(initialPayload) {
     const input = document.getElementById("newExcludedInput");
     const bid = input.value.trim();
     if (!bid) return;
-    const list = Array.from(new Set([...(settings.autoBadgeExcludedApps || []), bid]));
+    if ((settings.autoBadgeExcludedApps || []).includes(bid)) {
+      flashStatus(tr("statusExcludedExists"));
+      return;
+    }
+    const list = [...(settings.autoBadgeExcludedApps || []), bid];
     await send("updateSetting", { key: "autoBadgeExcludedApps", value: list });
+    if (!(settings.autoBadgeExcludedApps || []).includes(bid)) {
+      flashStatus(tr("statusExcludedProtected"));
+      return;
+    }
     input.value = "";
     renderGeneral();
     flashStatus(tr("statusAddedExcluded"));
