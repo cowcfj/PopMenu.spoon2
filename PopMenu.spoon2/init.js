@@ -284,7 +284,9 @@ const state = {
     autoHideTimer: null,
     hoverTimer: null,
     captureTimer: null,
+    capturePID: null,
     fallbackPollTimer: null,
+    fallbackPID: null,
     updateCheckTimer: null,
     popupMenuBar: null,
     statusMenuBar: null,
@@ -1050,6 +1052,15 @@ function isCursorOverChrome(pos) {
     return false;
 }
 
+function appPID(app) {
+    try {
+        const pid = app && app.pid;
+        return Number.isInteger(pid) && pid > 0 ? pid : null;
+    } catch (_) {
+        return null;
+    }
+}
+
 function isCaptureTargetActive(app) {
     try {
         return !!(app && app.isRunning && app.isActive);
@@ -1135,6 +1146,7 @@ function captureSelection(pos, allowClipboardFallback, callback, downPos, target
         }
         state.fallbackPollTimer = hs.timer.doAfter(0.025, poll);
     };
+    state.fallbackPID = appPID(targetApp);
     state.fallbackPollTimer = hs.timer.doAfter(0.025, poll);
 }
 
@@ -2143,6 +2155,7 @@ function startEventWatcher() {
                 const sourceApp = hs.application.frontmost();
                 stopTimer("captureTimer");
                 stopTimer("fallbackPollTimer");
+                state.capturePID = appPID(sourceApp);
                 state.captureTimer = hs.timer.doAfter(0.11, () => {
                     state.captureTimer = null;
                     if (!state.settings.enabled || state.menuOpen) return;
@@ -2471,10 +2484,12 @@ function start() {
         () => triggerMenuViaHotkey()
     );
 
-    state.appListener = () => {
-        stopTimer("captureTimer");
-        stopTimer("fallbackPollTimer");
-        if (state.badgeShowing) hideBadge();
+    state.appListener = (app) => {
+        // didActivate can arrive after selection starts in the newly focused app.
+        const pid = appPID(app);
+        if (!pid || pid !== state.capturePID) stopTimer("captureTimer");
+        if (!pid || pid !== state.fallbackPID) stopTimer("fallbackPollTimer");
+        if (state.badgeShowing && (!pid || pid !== appPID(state.session.targetApp))) hideBadge();
     };
     try {
         hs.application.on("didActivate", state.appListener);
