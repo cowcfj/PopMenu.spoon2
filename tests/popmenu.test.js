@@ -111,8 +111,10 @@ test("preferences: app picker output includes an accessible searchable dialog", 
 function preferencesMessageHarness(t, runningApps, missingIconBundleID = null) {
     const { spoon } = loadSpoon(t);
     const previousImage = globalThis.HSImage;
+    let iconCallCount = 0;
     globalThis.HSImage = {
         fromAppBundle(bundleID) {
+            iconCallCount += 1;
             if (bundleID === missingIconBundleID) throw new Error("icon unavailable");
             return { toDataURL: (format) => `data:image/${format};base64,${bundleID}` };
         },
@@ -140,7 +142,9 @@ function preferencesMessageHarness(t, runningApps, missingIconBundleID = null) {
         ui: { webview: () => webview, window: () => window },
     });
     spoon.openPreferencesWindow();
-    return (body) => handler(body);
+    const message = (body) => handler(body);
+    message.iconCallCount = () => iconCallCount;
+    return message;
 }
 
 test("preferences: lists selectable running apps", (t) => {
@@ -162,20 +166,58 @@ test("preferences: lists selectable running apps", (t) => {
         ["Menu Helper", "com.example.helper"],
         ["Safari", "com.apple.Safari"],
     ]);
-    assert.equal(reply.apps[0].iconDataURL, "data:image/png;base64,com.apple.finder");
+    assert.equal(message.iconCallCount(), 0);
+    assert.ok(reply.apps.every((app) => !Object.hasOwn(app, "iconDataURL")));
 });
 
-test("preferences: missing app icons use an empty icon URL without failing the list", (t) => {
-    const message = preferencesMessageHarness(t, [
-        { name: "Finder", bundleID: "com.apple.finder", kind: "standard" },
-        { name: "No Icon", bundleID: "com.example.noicon", kind: "standard" },
-    ], "com.example.noicon");
-    const reply = message({ type: "listRunningApps" });
+test("preferences: single app icon request returns an icon URL", (t) => {
+    const message = preferencesMessageHarness(t, []);
+    const reply = message({ type: "loadRunningAppIcon", payload: { bundleID: "com.apple.finder" } });
     assert.equal(reply.ok, true);
-    assert.deepEqual(reply.apps.map((app) => app.iconDataURL), [
-        "data:image/png;base64,com.apple.finder",
-        "",
-    ]);
+    assert.equal(reply.iconDataURL, "data:image/png;base64,com.apple.finder");
+    assert.equal(message.iconCallCount(), 1);
+});
+
+test("preferences: failed app icon request returns an empty URL", (t) => {
+    const message = preferencesMessageHarness(t, [], "com.example.noicon");
+    const reply = message({ type: "loadRunningAppIcon", payload: { bundleID: "com.example.noicon" } });
+    assert.equal(reply.ok, true);
+    assert.equal(reply.iconDataURL, "");
+    assert.equal(message.iconCallCount(), 1);
+});
+
+test("preferences: canceled icon requests can retry after the dialog reopens", async () => {
+    const html = buildPreferencesHTML({ settings: { language: "en" } });
+    const script = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)][0][1];
+    const functionSource = script.match(/  function loadRunningAppIcon[\s\S]*?(?=\n  function renderRunningApps\(\))/);
+    assert.ok(functionSource);
+
+    let dialogOpen = false;
+    let sendCalls = 0;
+    const document = {
+        getElementById: () => ({ open: dialogOpen }),
+        createElement: () => ({}),
+    };
+    const setup = new Function("document", "send", `
+        const runningAppIconCache = new Map();
+        const runningAppIconRequests = new Map();
+        let runningAppIconQueue = Promise.resolve();
+        ${functionSource[0]}
+        return { loadRunningAppIcon, wait: () => runningAppIconQueue };
+    `);
+    const loader = setup(document, async () => {
+        sendCalls += 1;
+        return { ok: true, iconDataURL: "data:image/png;base64,icon" };
+    });
+    const target = { isConnected: true, replaceWith() {} };
+
+    loader.loadRunningAppIcon(target, "com.example.app");
+    await loader.wait();
+    dialogOpen = true;
+    loader.loadRunningAppIcon(target, "com.example.app");
+    await loader.wait();
+
+    assert.equal(sendCalls, 1);
 });
 
 const textType = "public.utf8-plain-text";

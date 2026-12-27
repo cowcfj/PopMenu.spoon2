@@ -708,6 +708,10 @@ function buildPreferencesHTML(initialPayload) {
   let settings = INITIAL.settings;
   let searchQuery = "";
   let runningApps = [];
+  let runningAppIconObserver = null;
+  const runningAppIconCache = new Map();
+  const runningAppIconRequests = new Map();
+  let runningAppIconQueue = Promise.resolve();
   let scannedShortcuts = null;
   let shortcutsError = "";
   let shortcutsLoading = false;
@@ -933,6 +937,38 @@ function buildPreferencesHTML(initialPayload) {
     });
   }
 
+  function loadRunningAppIcon(target, bundleID) {
+    const showIcon = (dataURL) => {
+      if (!dataURL || !target.isConnected) return;
+      const icon = document.createElement("img");
+      icon.className = "app-picker-icon";
+      icon.alt = "";
+      icon.src = dataURL;
+      target.replaceWith(icon);
+    };
+    if (runningAppIconCache.has(bundleID)) {
+      showIcon(runningAppIconCache.get(bundleID));
+      return;
+    }
+
+    let request = runningAppIconRequests.get(bundleID);
+    if (!request) {
+      request = runningAppIconQueue.then(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (!document.getElementById("runningAppsDialog").open) return null;
+        const reply = await send("loadRunningAppIcon", { bundleID });
+        return reply && reply.ok && typeof reply.iconDataURL === "string" ? reply.iconDataURL : "";
+      }).catch(() => "");
+      runningAppIconQueue = request;
+      runningAppIconRequests.set(bundleID, request);
+      request.then((dataURL) => {
+        if (dataURL !== null) runningAppIconCache.set(bundleID, dataURL);
+        runningAppIconRequests.delete(bundleID);
+      });
+    }
+    request.then(showIcon);
+  }
+
   function renderRunningApps() {
     const list = document.getElementById("runningAppsList");
     const empty = document.getElementById("runningAppsEmpty");
@@ -941,6 +977,16 @@ function buildPreferencesHTML(initialPayload) {
     const matching = runningApps.filter((app) =>
       app.name.toLowerCase().includes(query) || app.bundleID.toLowerCase().includes(query)
     );
+    if (runningAppIconObserver) runningAppIconObserver.disconnect();
+    runningAppIconObserver = typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((entries, observer) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            observer.unobserve(entry.target);
+            loadRunningAppIcon(entry.target, entry.target.dataset.bundleID);
+          });
+        }, { root: list, rootMargin: "80px" })
+      : null;
     list.textContent = "";
     empty.hidden = matching.length > 0;
     if (!matching.length) empty.textContent = tr("runningAppsEmpty");
@@ -951,19 +997,12 @@ function buildPreferencesHTML(initialPayload) {
       row.type = "button";
       row.className = "app-picker-row";
       row.disabled = alreadyExcluded;
-      if (app.iconDataURL) {
-        const icon = document.createElement("img");
-        icon.className = "app-picker-icon";
-        icon.alt = "";
-        icon.src = app.iconDataURL;
-        row.appendChild(icon);
-      } else {
-        const fallback = document.createElement("span");
-        fallback.className = "app-picker-fallback";
-        fallback.setAttribute("aria-hidden", "true");
-        fallback.textContent = "▣";
-        row.appendChild(fallback);
-      }
+      const fallback = document.createElement("span");
+      fallback.className = "app-picker-fallback";
+      fallback.setAttribute("aria-hidden", "true");
+      fallback.dataset.bundleID = app.bundleID;
+      fallback.textContent = "▣";
+      row.appendChild(fallback);
 
       const details = document.createElement("span");
       details.className = "app-picker-details";
@@ -996,6 +1035,10 @@ function buildPreferencesHTML(initialPayload) {
         flashStatus(tr("statusAddedExcluded"));
       });
       list.appendChild(row);
+      if (runningAppIconObserver) runningAppIconObserver.observe(fallback);
+      else if (runningAppIconCache.has(app.bundleID)) {
+        loadRunningAppIcon(fallback, app.bundleID);
+      }
     });
   }
 
@@ -1214,6 +1257,8 @@ function buildPreferencesHTML(initialPayload) {
     document.getElementById("runningAppsDialog").close();
   });
   document.getElementById("runningAppsDialog").addEventListener("close", () => {
+    if (runningAppIconObserver) runningAppIconObserver.disconnect();
+    runningAppIconObserver = null;
     document.getElementById("runningAppsSearchInput").value = "";
     document.getElementById("chooseRunningAppsBtn").focus();
   });

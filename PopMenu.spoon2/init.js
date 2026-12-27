@@ -2000,17 +2000,19 @@ function handlePrefsMessage(body) {
                 const bundleID = typeof app.bundleID === "string" ? app.bundleID.trim() : "";
                 if (!name || !bundleID || isSystemExcludedApp(bundleID) || seen.has(bundleID)) return null;
                 seen.add(bundleID);
-                let iconDataURL = "";
-                try {
-                    const icon = HSImage.fromAppBundle(bundleID);
-                    const dataURL = icon && icon.toDataURL("png");
-                    if (typeof dataURL === "string") iconDataURL = dataURL;
-                } catch (_) {}
-                return { name, bundleID, iconDataURL };
+                return { name, bundleID };
             })
             .filter(Boolean)
             .sort((a, b) => a.name.localeCompare(b.name));
         return { ok: true, apps };
+    } else if (type === "loadRunningAppIcon" && payload && typeof payload.bundleID === "string") {
+        let iconDataURL = "";
+        try {
+            const icon = HSImage.fromAppBundle(payload.bundleID.trim());
+            const dataURL = icon && icon.toDataURL("png");
+            if (typeof dataURL === "string") iconDataURL = dataURL;
+        } catch (_) {}
+        return { ok: true, iconDataURL };
     } else if (type === "enableAll") {
         ACTION_DEFS.forEach((d) => {
             state.settings.actionEnabled[d.id] = true;
