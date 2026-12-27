@@ -11,7 +11,7 @@ A PopClip-style text selection floating menu plugin (`.spoon2`) for **Hammerspoo
 ## Key Features
 
 - **Mini Floating Badge → Hover Native Menu**: Non-intrusive and never steals focus, with a dual-contrast rim that stays legible on both light and dark backgrounds (3 color themes: Blue / Amber / Noir, plus 3 icon options).
-- **Visual Preferences Window (`UIWebView`)**: Search/filter actions, toggle and reorder items, tune hover delay and auto-hide timeout, manage excluded apps, and preview the badge live. Settings persist via `hs.userdefaults`.
+- **Visual Preferences Window (`UIWebView`)**: Search/filter actions, toggle and reorder items, tune hover delay and auto-hide timeout, manage **apps excluded from the automatic badge** by choosing a running app by name or icon (or entering a Bundle ID manually; the hotkey still works; clipboard fallback uses the global setting), and preview the badge live. System apps remain protected. Settings persist via `hs.userdefaults`.
 - **Menu Bar Quick Toggles**: Enable or disable individual actions directly from the menu bar submenu without opening Preferences, or hide the menu bar icon entirely.
 - **Smart Selection Detection**: Reads macOS Accessibility `AXSelectedText` first, and falls back to a brief clipboard polling loop for apps without AX support (every 25 ms, up to 250 ms, restoring the previous clipboard afterward).
 - **Context-Aware Smart Actions**: Automatically shows **Open Link** for URLs, **Send Email** for email addresses, and **Reveal in Finder** for local paths.
