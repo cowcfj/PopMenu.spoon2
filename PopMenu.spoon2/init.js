@@ -1373,6 +1373,8 @@ function buildPopupMenu(session) {
     const hasText = text.trim().length > 0;
     const targetApp = (session && session.targetApp) || hs.application.frontmost();
     const items = [];
+    const enabledMap = state.settings.actionEnabled || {};
+    const order = state.settings.actionOrder || [];
 
     if (hasText) {
         const ctx = {
@@ -1384,8 +1386,6 @@ function buildPopupMenu(session) {
             detectedPath: detectExistingFilePath(text),
         };
 
-        const enabledMap = state.settings.actionEnabled || {};
-        const order = state.settings.actionOrder || [];
         let lastGroup = null;
 
         order.forEach((id) => {
@@ -1406,36 +1406,21 @@ function buildPopupMenu(session) {
         if (items.length === 0) {
             items.push({ title: t("(All actions are disabled)", "（所有動作皆已停用）"), disabled: true });
         }
-
-        items.push({ title: "-" });
-        items.push({
-            title: t("Preferences…", "偏好設定…"),
-            icon: makeSymbolIcon("slider.horizontal.3"),
-            fn: () => openPreferencesWindow(),
-        });
     } else {
         items.push({ title: t("(No text selected)", "（未偵測到選取文字）"), disabled: true });
-        items.push({ title: "-" });
-        items.push({
-            title: t("Paste", "貼上"),
-            icon: makeSymbolIcon("doc.on.clipboard"),
-            shortcut: "V",
-            fn: () => sendKeyToApp(["cmd"], "v", targetApp, 0.04),
-        });
-        items.push({
-            title: t("Paste as Plain Text", "純文字貼上"),
-            icon: makeSymbolIcon("doc.plaintext"),
-            shortcut: "P",
-            fn: () => pastePlainTextAction(targetApp),
-        });
-        items.push({ title: "-" });
-        items.push({
-            title: t("Preferences…", "偏好設定…"),
-            icon: makeSymbolIcon("slider.horizontal.3"),
-            fn: () => openPreferencesWindow(),
-        });
+        const pasteIds = order.filter((id) =>
+            (id === "paste" || id === "paste_plain") && enabledMap[id] !== false
+        );
+        if (pasteIds.length) items.push({ title: "-" });
+        pasteIds.forEach((id) => items.push(buildSingleActionMenuItem(id, { targetApp })));
     }
 
+    items.push({ title: "-" });
+    items.push({
+        title: t("Preferences…", "偏好設定…"),
+        icon: makeSymbolIcon("slider.horizontal.3"),
+        fn: () => openPreferencesWindow(),
+    });
     return items;
 }
 

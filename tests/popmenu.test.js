@@ -57,3 +57,93 @@ test("settings: ignores malformed orders, unknown IDs and non-string IDs", (t) =
         assert.deepEqual(roundTrip({ actionOrder }).actionOrder, defaults.actionOrder);
     }
 });
+
+function startSpoon(t, settings) {
+    const { spoon } = loadSpoon(t, settings);
+    const env = {
+        spoon,
+        front: { bundleID: "test.A", isRunning: true, isActive: true },
+        selection: "",
+        popups: [],
+        keys: [],
+    };
+    let now = 0;
+    const timers = [];
+    env.advance = (ms) => {
+        const end = now + ms;
+        while (timers.length && timers[0].at <= end) {
+            const timer = timers.shift();
+            now = timer.at;
+            if (!timer.cancelled) timer.fn();
+        }
+        now = end;
+    };
+    Object.assign(globalThis.hs, {
+        timer: {
+            secondsSinceEpoch: () => now / 1000,
+            doAfter(seconds, fn) {
+                const timer = { at: now + Math.round(seconds * 1000), fn, stop() { this.cancelled = true; } };
+                timers.push(timer);
+                timers.sort((a, b) => a.at - b.at);
+                return timer;
+            },
+        },
+        application: { frontmost: () => env.front, on: noop, off: noop },
+        mouse: { absolutePosition: () => ({ x: 100, y: 100 }) },
+        ax: { focusedElement: () => ({ attributeValue: () => env.selection }) },
+        pasteboard: { writeString: (text) => { env.copied = text; } },
+        permissions: { checkAccessibility: () => true, checkEventPosting: () => true },
+        menubar: { create: () => ({
+            setMenu: noop, show: noop, setIcon: noop, setTooltip: noop, destroy: noop,
+            popUpMenu: (items) => env.popups.push(items),
+        }) },
+        hotkey: { bind: () => ({ disable: noop }) },
+        eventtap: {
+            eventTypes: {}, addWatcher: () => ({ start: noop }), removeWatcher: noop,
+            keyStroke: (mods, key, app) => env.keys.push([mods, key, app?.bundleID]),
+        },
+    });
+    spoon.start();
+    return env;
+}
+
+for (const [paste, pastePlain, expected] of [
+    [true, true, ["P", "V"]],
+    [true, false, ["V"]],
+    [false, true, ["P"]],
+    [false, false, []],
+]) {
+    test(`menu: honors paste toggles without selection (${paste}, ${pastePlain})`, (t) => {
+        const env = startSpoon(t, {
+            useClipboardFallback: false,
+            actionOrder: ["paste_plain", "paste"],
+            actionEnabled: { paste, paste_plain: pastePlain },
+        });
+        env.spoon.triggerMenuViaHotkey();
+        const [items] = env.popups;
+        assert.deepEqual(items.filter((item) => item.shortcut).map((item) => item.shortcut), expected);
+        assert.equal(items[0].disabled, true);
+        assert.equal(items.at(-1).title, "Preferences…");
+        if (!expected.length) {
+            assert.deepEqual(items.map((item) => item.title), ["(No text selected)", "-", "Preferences…"]);
+        }
+    });
+}
+
+test("menu: default paste order and target are preserved", (t) => {
+    const env = startSpoon(t, { useClipboardFallback: false });
+    env.spoon.triggerMenuViaHotkey();
+    const entries = env.popups[0].filter((item) => item.shortcut);
+    assert.deepEqual(entries.map((item) => item.shortcut), ["V", "P"]);
+    entries[0].fn();
+    env.advance(100);
+    assert.deepEqual(env.keys, [[["cmd"], "v", "test.A"]]);
+});
+
+test("menu: copy still uses selected text", (t) => {
+    const env = startSpoon(t);
+    env.selection = "selected";
+    env.spoon.triggerMenuViaHotkey();
+    env.popups[0].find((item) => item.shortcut === "C").fn();
+    assert.equal(env.copied, "selected");
+});
