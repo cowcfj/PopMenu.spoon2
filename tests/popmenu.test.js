@@ -58,6 +58,38 @@ test("settings: ignores malformed orders, unknown IDs and non-string IDs", (t) =
     }
 });
 
+test("settings: migrates legacy app exclusions to automatic badge rules", (t) => {
+    const roundTrip = settingsRoundTrip(t);
+    const saved = roundTrip({
+        excludedApps: [
+            "net.tenshu.Hammerspoon-2",
+            "com.apple.ScreenContinuity",
+            "com.apple.loginwindow",
+            "com.example.Editor",
+            " com.example.Editor ",
+        ],
+    });
+    assert.deepEqual(saved.autoBadgeExcludedApps, ["com.example.Editor"]);
+    assert.equal(Object.hasOwn(saved, "excludedApps"), false);
+});
+
+test("settings: prefers and normalizes new automatic badge rules", (t) => {
+    const roundTrip = settingsRoundTrip(t);
+    const saved = roundTrip({
+        excludedApps: ["com.example.Legacy"],
+        autoBadgeExcludedApps: [" com.example.Editor ", "", null, "com.example.Editor", 7],
+    });
+    assert.deepEqual(saved.autoBadgeExcludedApps, ["com.example.Editor"]);
+    assert.equal(Object.hasOwn(saved, "excludedApps"), false);
+
+    const fallback = roundTrip({ excludedApps: ["com.example.Legacy", "com.apple.loginwindow"] });
+    assert.deepEqual(fallback.autoBadgeExcludedApps, ["com.example.Legacy"]);
+    assert.equal(Object.hasOwn(fallback, "excludedApps"), false);
+
+    const defaults = roundTrip({ autoBadgeExcludedApps: "invalid" });
+    assert.deepEqual(defaults.autoBadgeExcludedApps, []);
+});
+
 const textType = "public.utf8-plain-text";
 
 function startSpoon(t, settings) {
@@ -199,6 +231,58 @@ test("menu: copy still uses selected text", (t) => {
     env.spoon.triggerMenuViaHotkey();
     env.popups[0].find((item) => item.shortcut === "C").fn();
     assert.equal(env.board.readString(), "selected");
+});
+
+test("capture: app rules only suppress automatic badges", (t) => {
+    const env = startSpoon(t, { autoBadgeExcludedApps: ["com.example.Editor"] });
+    const original = env.board.readItems();
+    env.front.bundleID = "com.example.Editor";
+    env.selection = "selected";
+    env.drag();
+    env.advance(500);
+    assert.equal(env.badgeShows, 0);
+    assert.deepEqual(env.keys, []);
+    assert.deepEqual(env.board.items, original);
+
+    env.spoon.triggerMenuViaHotkey();
+    assert.ok(env.popups[0].some((item) => item.title === "Search: selected"));
+    env.advance(150);
+
+    env.selection = "";
+    env.spoon.triggerMenuViaHotkey();
+    env.board.writeString("captured by keyboard");
+    env.advance(25);
+    assert.deepEqual(env.keys, [[["cmd"], "c", "com.example.Editor"]]);
+    assert.ok(env.popups[1].some((item) => item.title === "Search: captured by keyboard"));
+    assert.deepEqual(env.board.items, original);
+    env.advance(150);
+
+    env.activate({ pid: 202, bundleID: "com.example.Other", isRunning: true });
+    env.selection = "other text";
+    env.drag();
+    env.advance(110);
+    assert.equal(env.badgeShows, 1);
+});
+
+test("capture: system apps remain protected from selection reads", (t) => {
+    for (const bundleID of ["net.tenshu.Hammerspoon-2", "com.apple.ScreenContinuity", "com.apple.loginwindow"]) {
+        const env = startSpoon(t, { autoBadgeExcludedApps: [bundleID] });
+        const original = env.board.readItems();
+        env.front.bundleID = bundleID;
+        env.selection = "protected text";
+        env.spoon.triggerMenuViaHotkey();
+        assert.deepEqual(env.axReads, [], bundleID);
+        assert.deepEqual(env.keys, [], bundleID);
+        assert.deepEqual(env.board.items, original, bundleID);
+        env.advance(150);
+
+        env.drag();
+        env.advance(500);
+        assert.equal(env.badgeShows, 0, bundleID);
+        assert.deepEqual(env.axReads, [], bundleID);
+        assert.deepEqual(env.keys, [], bundleID);
+        assert.deepEqual(env.board.items, original, bundleID);
+    }
 });
 
 test("capture: a late activation from the same process keeps a pending drag", (t) => {

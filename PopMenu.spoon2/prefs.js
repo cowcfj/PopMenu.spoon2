@@ -368,7 +368,8 @@ function buildPreferencesHTML(initialPayload) {
         <div id="shortcutsList"></div>
       </div>
 
-      <div class="section-title" data-i18n="secExcluded">Excluded Apps</div>
+      <div class="section-title" data-i18n="secExcluded">Apps excluded from the automatic badge</div>
+      <div class="setting-sub" data-i18n="excludedSub" style="margin: -4px 0 10px 2px;"></div>
       <div class="card">
         <div class="excluded-list" id="excludedList"></div>
         <div class="setting-row" style="border-top: 1px solid var(--border);">
@@ -475,7 +476,8 @@ function buildPreferencesHTML(initialPayload) {
       shortcutsError: "Unable to scan Shortcuts. Please try again later.",
       shortcutsFound: (total, active) => \`Found \${total} input shortcut(s), \${active} enabled (text output is copied automatically)\`,
       rescanBtn: "Rescan",
-      secExcluded: "Excluded Apps",
+      secExcluded: "Apps excluded from the automatic badge",
+      excludedSub: "These apps will not show the badge automatically. You can still use the hotkey; clipboard fallback follows the global setting.",
       excludedPlaceholder: "Enter Bundle ID, e.g. com.apple.Terminal",
       addBtn: "Add",
       removeTitle: "Remove",
@@ -578,8 +580,9 @@ function buildPreferencesHTML(initialPayload) {
       shortcutsError: "無法掃描捷徑，請稍後再試",
       shortcutsFound: (total, active) => \`已找到 \${total} 個支援輸入的捷徑，已啟用 \${active} 個（有回傳文字時自動複製並提示）\`,
       rescanBtn: "重新掃描",
-      secExcluded: "排除 App（不自動彈出按鈕）",
-      excludedPlaceholder: "輸入 Bundle ID，例如 com.apple.Terminal",
+      secExcluded: "自動小按鈕排除 APP",
+      excludedSub: "這些 App 不會因選字自動顯示小按鈕，但仍可使用快捷鍵開啟選單。剪貼簿備援依全域設定。",
+      excludedPlaceholder: "輸入 Bundle ID，例如 com.apple.Terminal",,
       addBtn: "加入",
       removeTitle: "移除",
       secBackup: "設定備份",
@@ -843,20 +846,22 @@ function buildPreferencesHTML(initialPayload) {
 
     const exWrap = document.getElementById("excludedList");
     exWrap.innerHTML = "";
-    (settings.excludedApps || []).forEach(bid => {
+    (settings.autoBadgeExcludedApps || []).forEach(bid => {
       const chip = document.createElement("span");
       chip.className = "chip";
-      const locked = bid === "net.tenshu.Hammerspoon-2";
-      chip.innerHTML = locked
-        ? \`<span>\${bid}</span>\`
-        : \`<span>\${bid}</span><button title="\${tr("removeTitle")}">×</button>\`;
-      if (!locked) {
-        chip.querySelector("button").addEventListener("click", async () => {
-          const next = settings.excludedApps.filter(x => x !== bid);
-          await send("updateSetting", { key: "excludedApps", value: next });
-          renderGeneral();
-        });
-      }
+      const label = document.createElement("span");
+      label.textContent = bid;
+      chip.appendChild(label);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.title = tr("removeTitle");
+      remove.textContent = "×";
+      remove.addEventListener("click", async () => {
+        const next = settings.autoBadgeExcludedApps.filter(x => x !== bid);
+        await send("updateSetting", { key: "autoBadgeExcludedApps", value: next });
+        renderGeneral();
+      });
+      chip.appendChild(remove);
       exWrap.appendChild(chip);
     });
   }
@@ -1052,8 +1057,8 @@ function buildPreferencesHTML(initialPayload) {
     const input = document.getElementById("newExcludedInput");
     const bid = input.value.trim();
     if (!bid) return;
-    const list = Array.from(new Set([...(settings.excludedApps || []), bid]));
-    await send("updateSetting", { key: "excludedApps", value: list });
+    const list = Array.from(new Set([...(settings.autoBadgeExcludedApps || []), bid]));
+    await send("updateSetting", { key: "autoBadgeExcludedApps", value: list });
     input.value = "";
     renderGeneral();
     flashStatus(tr("statusAddedExcluded"));

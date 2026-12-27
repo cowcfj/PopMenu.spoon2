@@ -9,6 +9,11 @@ const STORAGE_KEY = "popmenu.settings.v1";
 const UPDATE_CHECK_STORAGE_KEY = "popmenu.lastUpdateCheckAt";
 const UPDATE_CHECK_INTERVAL_SEC = 24 * 60 * 60;
 const UPDATE_CHECK_DELAY_SEC = 10;
+const SYSTEM_EXCLUDED_APPS = new Set([
+    "net.tenshu.Hammerspoon-2",
+    "com.apple.ScreenContinuity",
+    "com.apple.loginwindow",
+]);
 
 let SPOON_META = {
     version: "1.0.0",
@@ -79,11 +84,7 @@ function createDefaultSettings() {
         hotkeyMods: ["alt", "shift"],
         hotkeyKey: "p",
         searchEngineURL: "https://www.google.com/search?q=",
-        excludedApps: [
-            "net.tenshu.Hammerspoon-2",
-            "com.apple.ScreenContinuity",
-            "com.apple.loginwindow",
-        ],
+        autoBadgeExcludedApps: [],
         noClipboardFallbackApps: [
             "com.figma.Desktop",
             "com.bohemiancoding.sketch3",
@@ -93,6 +94,19 @@ function createDefaultSettings() {
         actionEnabled,
         enabledShortcuts: [], // [{ id, name }] selected by user in Preferences
     };
+}
+
+function normalizeAutoBadgeExcludedApps(value) {
+    if (!Array.isArray(value)) return [];
+    const seen = new Set();
+    return value
+        .filter((id) => typeof id === "string")
+        .map((id) => id.trim())
+        .filter((id) => id && !SYSTEM_EXCLUDED_APPS.has(id) && !seen.has(id) && seen.add(id));
+}
+
+function isSystemExcludedApp(bundleID) {
+    return SYSTEM_EXCLUDED_APPS.has(bundleID);
 }
 
 function mergeSettings(saved) {
@@ -152,12 +166,10 @@ function mergeSettings(saved) {
         : [];
     merged.actionOrder = [...savedOrder, ...remaining];
 
-    // Ensure Hammerspoon 2 itself stays excluded
-    if (!Array.isArray(merged.excludedApps)) {
-        merged.excludedApps = [...defaults.excludedApps];
-    } else if (!merged.excludedApps.includes("net.tenshu.Hammerspoon-2")) {
-        merged.excludedApps.unshift("net.tenshu.Hammerspoon-2");
-    }
+    merged.autoBadgeExcludedApps = normalizeAutoBadgeExcludedApps(
+        Array.isArray(saved.autoBadgeExcludedApps) ? saved.autoBadgeExcludedApps : saved.excludedApps
+    );
+    delete merged.excludedApps;
 
     if (!["auto", "opencc", "macos"].includes(merged.zhConverterEngine)) {
         merged.zhConverterEngine = "auto";
@@ -1075,8 +1087,8 @@ function captureSelection(pos, allowClipboardFallback, callback, downPos, target
     if (!isCaptureTargetActive(targetApp)) return;
     const bundleID = targetApp.bundleID;
 
-    if (bundleID && (state.settings.excludedApps || []).includes(bundleID)) {
-        console.log("[PopMenu] Skipped excluded app: " + bundleID);
+    if (isSystemExcludedApp(bundleID)) {
+        console.log("[PopMenu] Skipped protected system app: " + bundleID);
         callback(null);
         return;
     }
@@ -1930,11 +1942,15 @@ function handlePrefsMessage(body) {
             "uiFontSize",
             "zhConverterEngine",
             "updateCheckMode",
-            "excludedApps",
+            "autoBadgeExcludedApps",
         ]);
         if (allowedKeys.has(payload.key)) {
             if (payload.key === "language" && !["en", "zh-Hant"].includes(payload.value)) {
                 return { settings: state.settings };
+            }
+            if (payload.key === "autoBadgeExcludedApps") {
+                if (!Array.isArray(payload.value)) return { settings: state.settings };
+                payload.value = normalizeAutoBadgeExcludedApps(payload.value);
             }
             if (payload.key === "uiFontSize") {
                 const n = Math.round(Number(payload.value));
@@ -2153,6 +2169,9 @@ function startEventWatcher() {
                 if (!isSelectionGesture) return;
 
                 const sourceApp = hs.application.frontmost();
+                if (sourceApp && (isSystemExcludedApp(sourceApp.bundleID) || state.settings.autoBadgeExcludedApps.includes(sourceApp.bundleID))) {
+                    return;
+                }
                 stopTimer("captureTimer");
                 stopTimer("fallbackPollTimer");
                 state.capturePID = appPID(sourceApp);
