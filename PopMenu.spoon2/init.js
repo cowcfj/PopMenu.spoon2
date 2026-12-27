@@ -145,15 +145,12 @@ function mergeSettings(saved) {
     }
     merged.actionEnabled = nextEnabled;
 
-    // Reconcile actionOrder (drop removed IDs, append any newly added IDs)
-    const validSavedOrder = Array.isArray(saved.actionOrder)
-        ? saved.actionOrder.filter((id) => !!ACTION_DEF_MAP[id])
+    // Each known ID can be claimed once; append missing actions in default order.
+    const remaining = new Set(defaults.actionOrder);
+    const savedOrder = Array.isArray(saved.actionOrder)
+        ? saved.actionOrder.filter((id) => remaining.delete(id))
         : [];
-    const seen = new Set(validSavedOrder);
-    defaults.actionOrder.forEach((id) => {
-        if (!seen.has(id)) validSavedOrder.push(id);
-    });
-    merged.actionOrder = validSavedOrder;
+    merged.actionOrder = [...savedOrder, ...remaining];
 
     // Ensure Hammerspoon 2 itself stays excluded
     if (!Array.isArray(merged.excludedApps)) {
