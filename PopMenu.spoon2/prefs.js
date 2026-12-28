@@ -1,7 +1,9 @@
+const ACTIONS_PER_PAGE = 20;
+
 // Reserve the title bar and window chrome before choosing a row pitch. Prefer
 // a single column; a compact row still has a 24pt control and a 4pt gutter.
 function preferencesLayout(screen, actionCount, settings = {}, position, tab = "actions") {
-    const count = Math.max(6, actionCount);
+    const count = Math.max(8, Math.min(ACTIONS_PER_PAGE, actionCount));
     const size = settings.uiFontSize || 14;
     const density = settings.uiDensity || "auto";
     const chrome = 158;
@@ -22,7 +24,7 @@ function preferencesLayout(screen, actionCount, settings = {}, position, tab = "
         old ?? Math.round(start + (total - extent) / 2)));
     const x = origin(screen.x, screen.w, w, position?.x);
     const y = origin(screen.y, screen.h, h, position?.y);
-    return { frame: { x, y, w, h }, split, columns, lines, gap, rowHeight, key: [w, h, columns, size, density].join(":") };
+    return { frame: { x, y, w, h }, split, columns, lines, gap, rowHeight, key: [w, h, columns, lines, size, density].join(":") };
 }
 
 function createPreferencesView(window, controller, commands = {}, layout, navigation = {}) {
@@ -31,7 +33,8 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const density = initial.settings.uiDensity;
     layout = layout || preferencesLayout(window.getFrame(), initial.actionDefs.length, initial.settings);
     const { columns, lines, gap, rowHeight } = layout;
-    const definitions = new Map(initial.actionDefs.map((item) => [item.id, item]));
+    let definitions;
+    let actionCount = initial.actionDefs.length;
     const sections = {
         appearance: ["Window & Language", "語言與視窗"],
         badge: ["Floating Badge", "浮動按鈕"],
@@ -39,11 +42,13 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         shortcuts: ["macOS Shortcuts", "macOS 捷徑"],
         exclusions: ["Excluded Apps", "排除 App"],
         backup: ["Backup & Updates", "備份與更新"],
+        customSearches: ["Custom Searches", "自訂搜尋"],
+        pins: ["Pinned Actions", "動作釘選"],
     };
     const heading = hs.ui.string("");
     const status = hs.ui.string("");
-    const exclusionRule = HSColor.hex("#00000000");
-    const exclusionTitle = hs.ui.string("");
+    const listRule = HSColor.hex("#00000000");
+    const listTitle = hs.ui.string("");
     const rows = [];
     const dark = hs.hostinfo?.interfaceStyle?.() === "dark";
     const accent = dark ? "#126BCD" : "#0863CC";
@@ -51,7 +56,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const ink = dark ? "#F1F4FA" : "#20324A";
     const labelFont = HSFont.system(size);
     const controlFont = HSFont.system(Math.max(12, size - 1), "medium");
-    let tabs, toolbar, previous, next, reset;
+    let tabs, toolbar, previous, next, enableAll, reset;
     let { tab = "actions", section = "", pageIndex = 0, query = "", shortcuts = null } = navigation;
     let generation = 0;
     const invalidate = () => { generation++; };
@@ -83,10 +88,46 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         ];
     }
 
+    function listHeader(settings) {
+        if (section === "exclusions") return exclusionHeader(settings.autoBadgeExcludedApps.length);
+        if (section !== "customSearches") return [];
+        const count = settings.customSearches.length;
+        return [
+            rowItem(t("Add Search…", "新增搜尋…"), t("Add", "新增"), () => editSearch()),
+            rowItem(t("Delete Search…", "刪除搜尋…"), count ? t("Delete", "刪除") : "", count ? () => chooseAction(true) : null),
+            { divider: true },
+            { heading: t(`Custom Searches (${count})`, `自訂搜尋（${count}）`) },
+        ];
+    }
+
+    function pinRows(settings) {
+        const pins = settings.pinnedActionIds;
+        const full = pins.length >= initial.maxPins;
+        const move = (id, delta) => { controller.movePinnedAction(id, delta); refresh(); };
+        return [
+            full ? { label: t("Limit reached. Unpin an action first.", "已達上限，請先取消釘選。") }
+                : rowItem(t("Pin Action…", "釘選動作…"), t("Pin", "釘選"), () => chooseAction(false)),
+            ...pins.map((id, i) => {
+                const def = definitions.get(id);
+                const suffix = settings.actionEnabled[id] === false ? t(" · Disabled", " · 已停用") : "";
+                return rowItem(t(def.label, def.labelZh || def.label) + suffix, t("Unpin", "取消釘選"), () => {
+                    controller.setActionPinned(id, false);
+                    refresh();
+                }, i > 0 ? "↑" : "", () => move(id, -1), i < pins.length - 1 ? "↓" : "", () => move(id, 1));
+            }),
+        ];
+    }
+
     function settingsRows(settings) {
         if (!section) {
             return Object.entries(sections).map(([key, title]) =>
                 rowItem(t(...title), t("Configure…", "設定…"), () => openSection(key)));
+        }
+        if (section === "pins") return pinRows(settings);
+        if (section === "customSearches") {
+            if (!settings.customSearches.length) return [{ label: t("No custom searches yet", "尚未新增自訂搜尋") }];
+            return settings.customSearches.map(item => rowItem(`${item.name} · ${definitions.get(item.id).desc}`,
+                t("Edit…", "編輯…"), () => editSearch(item)));
         }
         if (section === "exclusions") {
             const ids = settings.autoBadgeExcludedApps || [];
@@ -179,6 +220,79 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         refresh();
     }
 
+    function editSearch(item = {}) {
+        const draft = { ...item };
+        const { settings } = controller.getPreferencesSnapshot();
+        const errors = {
+            name: t("Use 1–40 characters, not just a dash or control characters.", "請輸入 1–40 個字，不可只用 - 或包含控制字元。"),
+            duplicate: t("This name is already in use.", "名稱已被使用。"),
+            template: t("Use a valid HTTPS URL without credentials or fragments.", "請輸入有效的 HTTPS 網址，不含帳密或片段。"),
+            placeholder: t("Use {text} once in a path or query value.", "請在路徑或查詢值中使用一次 {text}。"),
+        };
+        function prompt(field, error) {
+            const request = ++generation;
+            const next = field === "name" && !error;
+            const title = field === "name" ? t("Search name", "搜尋名稱")
+                : t("HTTPS URL: use {text} for the selection. Trust the site; do not include secrets.",
+                    "HTTPS 網址：用 {text} 代表選字。只用信任的網站，不要填入密鑰。");
+            hs.ui.textPrompt(error ? `${errors[error]}\n${title}` : title)
+                .defaultText(draft[field] || "")
+                .buttons([next ? t("Next", "下一步") : t("Save", "儲存"), t("Cancel", "取消")])
+                .onButton((index, text) => {
+                    if (request !== generation || settings !== controller.getPreferencesSnapshot().settings) return;
+                    invalidate();
+                    if (index !== 0) return;
+                    draft[field] = text;
+                    if (next) return prompt("urlTemplate");
+                    const result = controller.saveCustomSearch(draft);
+                    if (result.ok) {
+                        if (!item.id) pageIndex = Math.floor((settings.customSearches.length - 1) / (rows.length - 4));
+                        refresh("");
+                    } else if (errors[result.error]) {
+                        prompt(["name", "duplicate"].includes(result.error) ? "name" : "urlTemplate", result.error);
+                    }
+                }).show();
+        }
+        prompt("name");
+    }
+
+    function chooseAction(deleting) {
+        const request = ++generation;
+        const { settings } = controller.getPreferencesSnapshot();
+        const ids = deleting ? settings.customSearches.map(item => item.id)
+            : settings.actionOrder.filter(id => !settings.pinnedActionIds.includes(id));
+        const choices = ids.map(id => {
+            const def = definitions.get(id);
+            return { actionId: id, text: t(def.label, def.labelZh || def.label), subText: t(def.desc, def.descZh || def.desc) };
+        });
+        const chooser = hs.chooser.create().setChoices(choices);
+        chooser.searchSubText = true;
+        chooser.placeholder = deleting ? t("Delete Search…", "刪除搜尋…") : t("Pin Action…", "釘選動作…");
+        chooser.onSelect = choice => {
+            if (request !== generation || !ids.includes(choice?.actionId) || settings !== controller.getPreferencesSnapshot().settings) return;
+            const id = choice.actionId;
+            invalidate();
+            if (!deleting) {
+                controller.setActionPinned(id, true);
+                refresh();
+                return;
+            }
+            const item = settings.customSearches.find(search => search.id === id);
+            if (!item) return;
+            const confirmation = generation;
+            hs.ui.dialog(t(`Delete “${item.name}”?`, `要刪除「${item.name}」嗎？`))
+                .buttons([t("Delete", "刪除"), t("Cancel", "取消")])
+                .onButton(index => {
+                    if (confirmation !== generation || settings !== controller.getPreferencesSnapshot().settings) return;
+                    invalidate();
+                    if (index !== 0 || !settings.customSearches.includes(item)) return;
+                    controller.removeCustomSearch(id);
+                    refresh("");
+                }).show();
+        };
+        chooser.show();
+    }
+
     function chooseRunningApp() {
         const request = ++generation;
         const result = controller.listRunningApps();
@@ -227,7 +341,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             if (search && ![item.id, item.label, item.labelZh, item.desc, item.descZh]
                 .some((text) => typeof text === "string" && text.toLowerCase().includes(search))) return [];
             const enabled = settings.actionEnabled[item.id] !== false;
-            const move = (delta) => { controller.moveAction(item.id, delta); refresh(); };
+            const move = (delta) => {
+                controller.moveAction(item.id, delta);
+                pageIndex = Math.floor((index + delta) / Math.min(ACTIONS_PER_PAGE, rows.length));
+                refresh();
+            };
             return [{
                 label: t(item.label, item.labelZh || item.label),
                 number: String(index + 1), id: item.id, icon: item.icon, enabled,
@@ -259,6 +377,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             .onButton((index, text) => {
                 if (request !== generation || index !== 0) return;
                 query = typeof text === "string" ? text.trim() : "";
+                pageIndex = 0;
                 refresh();
             }).show();
     }
@@ -354,7 +473,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const tile = hs.canvas.create({ x: 0, y: 0, w: 2, h: 2 });
     let blank;
     try { blank = tile.imageFromCanvas(); } finally { tile.destroy(); }
-    const sectionSymbols = ["globe", "paintpalette", "cursorarrow.click", "square.stack.3d.up", "app.badge", "arrow.triangle.2.circlepath"];
+    const sectionSymbols = ["globe", "paintpalette", "cursorarrow.click", "square.stack.3d.up", "app.badge", "arrow.triangle.2.circlepath", "magnifyingglass", "pin"];
     const arrowFont = HSFont.system(Math.max(16, size), "semibold");
     const switchWidth = size * 2 + (columns === 2 ? 24 : 36);
     const optionWidth = Math.max(96, size * 6 + 12);
@@ -373,7 +492,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             if (columns === 1 && index === 3) {
                 window.zstack(() => {
                     window.text(name).font(labelFont);
-                    window.text(exclusionTitle).font(HSFont.system(size, "semibold"));
+                    window.text(listTitle).font(HSFont.system(size, "semibold"));
                 });
             } else window.text(name).font(labelFont);
             window.spacer();
@@ -414,8 +533,8 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             const action = !!item?.number;
             number.set(item?.number || "");
             name.set(item?.label || "");
-            if (index === 2) exclusionRule.set(item?.divider ? "#808A9D66" : "clear");
-            if (index === 3) exclusionTitle.set(item?.heading || "");
+            if (index === 2) listRule.set(item?.divider ? "#808A9D66" : "clear");
+            if (index === 3) listTitle.set(item?.heading || "");
             const symbol = item?.id || (item && !section ? sectionSymbols[index] : "");
             if (icon && symbol !== lastIcon) {
                 const image = action ? item.icon?.() || HSImage.fromSymbol("square.dashed")
@@ -442,12 +561,13 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     }
 
     function refresh(message) {
-        const { settings } = controller.getPreferencesSnapshot();
+        const { settings, actionDefs } = controller.getPreferencesSnapshot();
         const needsColumns = layout.split && (tab === "actions") !== (columns === 2);
-        if (commands.relayout && (needsColumns || size !== settings.uiFontSize || density !== settings.uiDensity)) {
-            commands.relayout({ tab, section, pageIndex, query, shortcuts, message });
-            return;
+        if (commands.relayout && (needsColumns || actionCount !== actionDefs.length || size !== settings.uiFontSize || density !== settings.uiDensity)) {
+            if (commands.relayout({ tab, section, pageIndex, query, shortcuts, message }) !== false) return;
         }
+        actionCount = actionDefs.length;
+        definitions = new Map(actionDefs.map(item => [item.id, item]));
         if (message !== undefined) setStatus(message);
         chinese = settings.language === "zh-Hant";
         const actions = tab === "actions";
@@ -456,24 +576,26 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         heading.set(section ? t(...sections[section]) : "");
         reset(t("Reset Defaults", "重設預設"), confirmReset);
         const source = actions ? actionRows(settings) : settingsRows(settings);
-        const pinned = section === "exclusions" ? exclusionHeader(settings.autoBadgeExcludedApps?.length || 0) : [];
-        const capacity = rows.length - pinned.length;
-        const pages = actions ? 1 : Math.max(1, Math.ceil(source.length / capacity));
+        const pinned = listHeader(settings);
+        const capacity = actions ? Math.min(ACTIONS_PER_PAGE, rows.length) : rows.length - pinned.length;
+        const pages = Math.max(1, Math.ceil(source.length / capacity));
         pageIndex = Math.min(pageIndex, pages - 1);
         const start = pageIndex * capacity;
         const visible = pinned.concat(source.slice(start, start + capacity));
         rows.forEach((render, index) => render(visible[index]));
+        const turnPage = delta => { invalidate(); pageIndex += delta; refresh(); };
+        previous(pageIndex > 0 ? t("Previous", "上一頁") : "", () => turnPage(-1));
+        next(pageIndex + 1 < pages ? t("Next", "下一頁") : "", () => turnPage(1));
         if (actions) {
             toolbar(query ? t("Clear Search", "清除搜尋") : t("Search Actions…", "搜尋動作…"), searchActions);
-            previous("");
-            next(t("Enable All", "全部開啟"), () => { controller.enableAllActions(); refresh(); }, accent);
+            enableAll(t("Enable All", "全部開啟"), () => { controller.enableAllActions(); refresh(); }, accent);
             const count = source.filter((item) => item.enabled).length;
-            status.set(query ? (source.length ? t(`${source.length} matches`, `找到 ${source.length} 項`) : t("No matching actions", "沒有符合的動作"))
-                : t(`${count} of ${source.length} enabled`, `已啟用 ${count} / ${source.length} 項`));
+            const summary = query ? (source.length ? t(`${source.length} matches`, `找到 ${source.length} 項`) : t("No matching actions", "沒有符合的動作"))
+                : t(`${count} of ${source.length} enabled`, `已啟用 ${count} / ${source.length} 項`);
+            status.set(pages > 1 ? `${pageIndex + 1}/${pages} · ${summary}` : summary);
         } else {
+            enableAll("");
             toolbar(section ? t("← General", "← 返回") : "", () => openSection(""));
-            previous(pageIndex > 0 ? t("Previous", "上一頁") : "", () => { pageIndex--; refresh(); });
-            next(pageIndex + 1 < pages ? t("Next", "下一頁") : "", () => { pageIndex++; refresh(); });
         }
     }
 
@@ -491,10 +613,10 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 if (column) window.rectangle().fill("#808A9D66").frame({ w: 1, h: lines * (rowHeight + gap) - gap });
                 window.vstack(() => {
                     for (let i = 0; i < lines; i++) {
-                        // The separator uses one row of breathing room only on the exclusions page.
+                        // Fixed headers reserve one row for a separator above the list.
                         if (columns === 1 && i === 2) {
                             window.zstack(() => {
-                                divider(exclusionRule);
+                                divider(listRule);
                                 buildRow(rows.length);
                             }).frame({ w: "fill", h: rowHeight });
                         } else buildRow(rows.length);
@@ -507,6 +629,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             window.text(status).font(controlFont).frame({ w: "fill" });
             previous = button();
             next = button();
+            enableAll = button();
             reset = button();
         }).spacing(8).frame({ w: "fill" });
     }).spacing(9).padding(14);

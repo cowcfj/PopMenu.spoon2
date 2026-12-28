@@ -2309,8 +2309,11 @@ function buildPreferencesWindow(layout, navigation) {
             relayout: (page) => {
                 if (state.prefsWindow !== win) return;
                 const position = win.getFrame();
-                buildPreferencesWindow(preferencesLayout(preferencesScreen(position), ACTION_DEFS.length, state.settings, position, page.tab), page);
+                const next = preferencesLayout(preferencesScreen(position), state.settings.actionOrder.length, state.settings, position, page.tab);
+                if (next.key === layout.key) return false;
+                buildPreferencesWindow(next, page);
                 state.prefsWindow.show();
+                return true;
             },
         }, layout, navigation);
     } catch (error) {
@@ -2324,7 +2327,7 @@ function buildPreferencesWindow(layout, navigation) {
 
 function openPreferencesWindow() {
     const position = state.prefsWindow?.getFrame();
-    const layout = preferencesLayout(preferencesScreen(position), ACTION_DEFS.length, state.settings, position);
+    const layout = preferencesLayout(preferencesScreen(position), state.settings.actionOrder.length, state.settings, position);
     if (state.prefsView?.layoutKey !== layout.key) {
         buildPreferencesWindow(layout);
     } else {
