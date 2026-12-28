@@ -229,6 +229,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             name: t("Use 1–40 characters, not just a dash or control characters.", "請輸入 1–40 個字，不可只用 - 或包含控制字元。"),
             duplicate: t("This name is already in use.", "名稱已被使用。"),
             template: t("Use a valid HTTPS URL without credentials or fragments.", "請輸入有效的 HTTPS 網址，不含帳密或片段。"),
+            path: t("Remove . or .. path segments, including encoded dots.", "請移除路徑中的 . 或 .. 區段，包括編碼後的點。"),
             placeholder: t("Use {text} once in a path or query value.", "請在路徑或查詢值中使用一次 {text}。"),
         };
         function prompt(field, error) {

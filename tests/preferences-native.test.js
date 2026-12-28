@@ -555,7 +555,8 @@ test("backup: invalid custom definitions preserve current settings", async (t) =
     ui.click("Configure…", 5);
     const item = { id: "custom:1", name: "Example", urlTemplate: "https://example.org/{text}" };
     for (const fields of [{ customSearches: {} }, { customSearches: [item, item] }, { customSearches: [{ ...item, urlTemplate: "http://bad.org/{text}" }] },
-        { pinnedActionIds: "copy" }, { pinnedActionIds: [null] }]) {
+        { customSearches: [{ ...item, urlTemplate: "https://example.org/a/../search?q={text}" }] },
+        { customSearches: [{ ...item, name: "偏好設定…" }] }, { pinnedActionIds: "copy" }, { pinnedActionIds: [null] }]) {
         hs.osascript = { javascript: async () => ({ success: true, result: JSON.stringify({ uiFontSize: 12, ...fields }) }) };
         ui.click("Import");
         finish("/example/invalid.json");
@@ -897,6 +898,9 @@ test("preferences: add edit delete search, preserve invalid drafts and confirm d
     ui.submit(0, "http://bad.org/{text}");
     assert.equal(ui.prefill, "http://bad.org/{text}");
     assert.match(ui.prompt, /HTTPS/);
+    ui.submit(0, "https://docs.example.org/../{text}");
+    assert.equal(ui.prefill, "https://docs.example.org/../{text}");
+    assert.match(ui.prompt, /\.\./);
     const template = "https://docs.example.org/{text}";
     ui.submit(0, template);
     assert.equal(ui.settings.customSearches[0].name, "Docs");
@@ -1003,6 +1007,33 @@ test("preferences: retired edits, choosers and confirmations cannot mutate or re
     ui.spoon.stop();
     submit(0, "https://old.example.org/{text}");
     assert.deepEqual(ui.settings, saved);
+});
+
+test("preferences: quick toggles update visible controls and disabled pins without reopening", (t) => {
+    const ui = preferences(t, { customSearches: sites(1), pinnedActionIds: ["custom:1"] });
+    let statusMenu;
+    hs.permissions = { checkAccessibility: () => true, checkEventPosting: () => true };
+    hs.hotkey = { bind: () => ({ disable() {} }) };
+    hs.eventtap = { eventTypes: {}, addWatcher: () => ({ start() {} }), removeWatcher() {} };
+    hs.menubar = { create: () => ({
+        setMenu(fn) { statusMenu = fn; }, show() {}, setIcon() {}, setTooltip() {}, destroy() {},
+    }) };
+    ui.spoon.start();
+    ui.spoon.openPreferencesWindow();
+    const quick = title => statusMenu().find(item => item.title === "Quick Toggle Actions").menu.find(item => item.title === title).fn();
+    const shown = ui.shown;
+    quick("Site 1");
+    assert.equal(ui.settings.actionEnabled["custom:1"], false);
+    ui.click("On", 19);
+    assert.equal(ui.settings.actionEnabled["custom:1"], true);
+    general(ui, 7);
+    quick("Site 1");
+    assert.ok(ui.texts().includes("Site 1 · Disabled"));
+    quick("Enable All Actions");
+    assert.ok(ui.texts().includes("Site 1"));
+    ui.window.hide();
+    quick("Site 1");
+    assert.equal(ui.shown, shown);
 });
 
 test("backup: export reset import restores search and pins with both orders", async (t) => {

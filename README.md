@@ -26,7 +26,7 @@ In **Preferences → Appearance & General → Custom Searches**, click **Add**. 
 | GitHub Code | `https://github.com/search?q={text}&type=code` |
 | Wikipedia | `https://en.wikipedia.org/wiki/{text}` |
 
-Use HTTPS with a fixed domain and exactly one `{text}` in the path or a query parameter value. Credentials and `#` fragments are not allowed. Only when you run the action does PopMenu trim and encode the selection once: `C++ & JS` becomes `C%2B%2B%20%26%20JS`. Use trusted sites only. Queries may appear in browser history, and templates are stored in plain text in settings and backups. Do not include API keys or private tokens.
+Use HTTPS with a fixed domain and exactly one `{text}` in the path or a query parameter value. Credentials, `#` fragments, and `.` or `..` path segments are not allowed. Only when you run the action does PopMenu trim and encode the selection once: `C++ & JS` becomes `C%2B%2B%20%26%20JS`. Use trusted sites only. Queries may appear in browser history, and templates are stored in plain text in settings and backups. Do not include API keys or private tokens.
 
 Each site starts enabled as a separate action. Google Search and its `S` shortcut stay unchanged. In **Actions & Order**, filter by name or domain, toggle individual actions, and clear the filter to reorder them. Lists over 20 actions are paginated.
 

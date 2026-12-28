@@ -104,6 +104,25 @@ test("custom search: reject malformed edits, duplicate names and no-op writes", 
     assert.equal(saves(), 1);
 });
 
+test("custom search: reject fixed dot segments before persisting a broken template", () => {
+    const { controller, saves } = makeController();
+    for (const segment of [".", "..", ".%2E", "%2e", "%2e%2e"]) {
+        for (const path of [`/a/${segment}/search?q={text}`, `/{text}/${segment}`]) {
+            assert.equal(controller.saveCustomSearch({ name: "Docs", urlTemplate: "https://example.org" + path }).ok, false);
+        }
+    }
+    assert.equal(saves(), 0);
+    assert.ok(controller.saveCustomSearch({ name: "Docs", urlTemplate: "https://example.org/a.b?q={text}&other=/../" }).ok);
+});
+
+test("custom search: fixed menu commands cannot be mistaken for searches", () => {
+    const { controller, saves } = makeController();
+    for (const name of ["Preferences…", "偏好設定…", "preferences...", "Enable All Actions", "開啟全部動作"]) {
+        assert.deepEqual(controller.saveCustomSearch({ name, urlTemplate }), { ok: false, error: "duplicate" });
+    }
+    assert.equal(saves(), 0);
+});
+
 test("pins: bounded ordered membership independent of normal order", () => {
     const { controller: c, state, saves } = makeController();
     assert.equal(typeof c.setActionPinned, "function");

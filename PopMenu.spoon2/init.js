@@ -62,6 +62,13 @@ ACTION_DEFS.forEach((d) => {
 });
 
 const MAX_PINS = 6;
+const PREFERENCES_LABEL = ["Preferences…", "偏好設定…"];
+const ENABLE_ALL_LABEL = ["Enable All Actions", "開啟全部動作"];
+
+// A browser would silently normalize these path segments, including encoded dots.
+function hasDotSegment(url) {
+    return /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(url.split("?", 1)[0]);
+}
 
 // Hammerspoon's JS runtime need not provide the browser URL API. Accept a fixed DNS authority only.
 function validateSearchTemplate(template) {
@@ -74,6 +81,7 @@ function validateSearchTemplate(template) {
     if (host.length > 253 || labels.length < 2 || !/^[a-z]/i.test(labels[labels.length - 1]) ||
         labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
         (port && (+port < 1 || +port > 65535))) return invalid;
+    if (hasDotSegment(tail)) return { ok: false, error: "path" };
     const token = tail.indexOf("{text}");
     if (token < 0 || /[{}]/.test(tail.replace("{text}", ""))) return { ok: false, error: "placeholder" };
     const query = tail.indexOf("?");
@@ -88,9 +96,7 @@ function buildSearchURL(template, text) {
     if (!validateSearchTemplate(template).ok || typeof text !== "string" || !text.trim()) return null;
     try {
         const url = template.replace("{text}", encodeURIComponent(text.trim()));
-        // Browsers normalize these segments (including percent-encoded dots) away.
-        if (/\/(?:\.|%2e){1,2}(?:\/|$)/i.test(url.split("?", 1)[0])) return null;
-        return url;
+        return hasDotSegment(url) ? null : url;
     } catch (_) {
         return null;
     }
@@ -102,7 +108,9 @@ function searchNameError(name, names) {
 }
 
 function builtInNames(builtIns) {
-    return new Set(builtIns.flatMap(d => [d.label, d.labelZh]).filter(Boolean).map(label => label.toLowerCase()));
+    const labels = builtIns.flatMap(d => [d.label, d.labelZh]).filter(Boolean);
+    labels.push(...PREFERENCES_LABEL, ...PREFERENCES_LABEL.map(label => label.replace("…", "...")), ...ENABLE_ALL_LABEL);
+    return new Set(labels.map(label => label.toLowerCase()));
 }
 
 function normalizeCustomSearches(value, builtIns = ACTION_DEFS) {
@@ -1581,7 +1589,7 @@ function buildPopupMenu(session) {
 
     items.push({ title: "-" });
     items.push({
-        title: t("Preferences…", "偏好設定…"),
+        title: t(...PREFERENCES_LABEL),
         icon: makeSymbolIcon("slider.horizontal.3"),
         fn: () => openPreferencesWindow(),
     });
@@ -2503,6 +2511,7 @@ function buildQuickToggleSubmenu() {
                 if (state.settings.actionEnabled !== enabledMap || !Object.hasOwn(enabledMap, def.id)) return;
                 enabledMap[def.id] = enabledMap[def.id] === false;
                 saveSettings();
+                state.prefsView?.refresh();
                 showToast(
                     (state.settings.actionEnabled[def.id] ? t("Enabled: ", "已開啟：") : t("Disabled: ", "已停用：")) +
                         actionLabel(def),
@@ -2513,9 +2522,10 @@ function buildQuickToggleSubmenu() {
 
     items.push({ title: "-" });
     items.push({
-        title: t("Enable All Actions", "開啟全部動作"),
+        title: t(...ENABLE_ALL_LABEL),
         fn: () => {
             createLivePreferencesController().enableAllActions();
+            state.prefsView?.refresh();
             showToast(t("Enabled all actions", "已開啟全部動作"));
         },
     });
