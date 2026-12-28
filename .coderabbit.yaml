@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: zh-TW
+tone_instructions: >-
+  請簡述可重現的觸發條件、使用者影響及修正方向，保留英文 API 與識別字。
+  略過純格式、命名偏好及不影響行為的重構建議。
+
+reviews:
+  profile: quiet
+  auto_approvals:
+    enabled: false
+  high_level_summary: false
+  review_status: false
+  auto_review:
+    enabled: true
+    drafts: false
+    ignore_title_keywords:
+      - "chore(main): release "
+  path_filters:
+    - "PopMenu.spoon2/**/*.js"
+    - "tests/**/*.js"
+  path_instructions:
+    - path: "PopMenu.spoon2/**/*.js"
+      instructions: >-
+        這是 macOS Hammerspoon 2 的 JavaScript，不是 Node.js 或瀏覽器。先確認實際可達的呼叫路徑。
+        優先檢查切換 App、換頁或關窗後的過期回呼、剪貼簿還原是否覆蓋新內容、
+        權限不足時的安全降級，以及自訂搜尋是否意外洩露選取文字。
+        設定變更須核對 mergeSettings() 對舊版 hs.userdefaults 與匯入資料的相容性，
+        並確認選單、置頂、快速開關與偏好設定狀態一致。
+    - path: "tests/**/*.js"
+      instructions: >-
+        測試使用 Node.js 及模擬的 Hammerspoon 2 API。指出會讓具體回歸漏網的斷言或模擬差異，
+        說明哪種錯誤行為仍會通過測試。不要把模擬結果當成 macOS 原生繪製或焦點行為的實機證據。
