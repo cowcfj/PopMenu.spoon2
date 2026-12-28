@@ -140,6 +140,7 @@ function getActionDefs(settings, builtIns = ACTION_DEFS) {
 }
 
 const SHORTCUT_OUTPUTS = ["copy", "preview", "ignore"];
+const MENU_MODES = ["full", "compact"];
 const DENSITIES = ["auto", "standard", "compact"];
 const BADGE_ICONS = ["menu", "sparkle", "bolt"];
 
@@ -161,6 +162,7 @@ function createDefaultSettings() {
         language: "en",           // "en" | "zh-Hant"
         uiFontSize: 14,           // Preferences window base font size (12-18 pt)
         uiDensity: "auto",
+        menuMode: "full",
         zhConverterEngine: "auto", // "auto" | "opencc" | "macos"
         updateCheckMode: "manual", // "manual" | "auto" (auto only notifies, never overwrites)
         dragThresholdPx: 4,
@@ -223,6 +225,7 @@ function mergeSettings(saved) {
         ? Math.min(18, Math.max(12, uiFontSize))
         : defaults.uiFontSize;
     if (!DENSITIES.includes(merged.uiDensity)) merged.uiDensity = defaults.uiDensity;
+    if (!MENU_MODES.includes(merged.menuMode)) merged.menuMode = defaults.menuMode;
     if (typeof merged.badgeTheme !== "string" || !Object.prototype.hasOwnProperty.call(BADGE_THEMES, merged.badgeTheme)) {
         merged.badgeTheme = defaults.badgeTheme;
     }
@@ -1601,6 +1604,42 @@ function customSearchItem(def, text) {
     };
 }
 
+function groupedMenuItems(entries) {
+    const items = [];
+    let previous;
+    for (const { def, item } of entries) {
+        if (items.length && previous !== def.group) items.push({ title: "-" });
+        items.push(item);
+        previous = def.group;
+    }
+    return items;
+}
+
+function arrangeMenu(pinned, remaining, compact) {
+    const items = [];
+    function append(section) {
+        if (!section.length) return;
+        if (items.length) items.push({ title: "-" });
+        items.push(...section);
+    }
+    if (!compact) {
+        append(pinned);
+        append(groupedMenuItems(remaining));
+        return items;
+    }
+    const smart = [], singles = [], submenus = [];
+    for (const entry of remaining) {
+        if (entry.def.smart) smart.push(entry.item);
+        else if (entry.item.menu) submenus.push(entry.item);
+        else singles.push(entry);
+    }
+    append(pinned.length ? pinned : singles.splice(0, 3).map(entry => entry.item));
+    append(smart);
+    if (singles.length) submenus.unshift({ title: t("More Actions", "更多動作"), menu: groupedMenuItems(singles) });
+    append(submenus);
+    return items;
+}
+
 function buildPopupMenu(session) {
     const text = (session && session.text) || "";
     const hasText = text.trim().length > 0;
@@ -1622,27 +1661,22 @@ function buildPopupMenu(session) {
         const definitions = currentActionMap();
         const pins = state.settings.pinnedActionIds;
         const pinned = new Map();
-        let lastGroup = null;
+        const remaining = [];
         for (const id of order) {
             const def = definitions.get(id);
             if (!def || enabledMap[id] === false) continue;
             const item = def.group === "custom" ? customSearchItem(def, text) : buildSingleActionMenuItem(id, ctx);
             if (!item) continue;
-            if (pins.includes(id)) {
-                pinned.set(id, item);
-                continue;
-            }
-            if (lastGroup !== null && def.group !== lastGroup) items.push({ title: "-" });
-            items.push(item);
-            lastGroup = def.group;
+            if (pins.includes(id)) pinned.set(id, item);
+            else remaining.push({ def, item });
         }
-        if (pinned.size) {
-            if (items.length) items.unshift({ title: "-" });
-            items.unshift(...pins.map(id => pinned.get(id)).filter(Boolean));
-        }
-
+        const compact = state.settings.menuMode === "compact";
+        items.push(...arrangeMenu(pins.map(id => pinned.get(id)).filter(Boolean), remaining, compact));
         if (items.length === 0) {
-            items.push({ title: t("(All actions are disabled)", "（所有動作皆已停用）"), disabled: true });
+            const title = compact && order.some(id => enabledMap[id] !== false)
+                ? t("(No applicable actions)", "（沒有適用的動作）")
+                : t("(All actions are disabled)", "（所有動作皆已停用）");
+            items.push({ title, disabled: true });
         }
     } else {
         items.push({ title: t("(No text selected)", "（未偵測到選取文字）"), disabled: true });
@@ -2081,6 +2115,9 @@ function importSettingsFromFile(isCurrent) {
                     parsed.pinnedActionIds.some(id => typeof id !== "string" || !id.trim()))) {
                     return { ok: false, error: t("Invalid pinnedActionIds", "無效的 pinnedActionIds") };
                 }
+                if (parsed.menuMode !== undefined && !MENU_MODES.includes(parsed.menuMode)) {
+                    return { ok: false, error: t("Invalid menuMode", "無效的 menuMode") };
+                }
                 if (parsed.enabledShortcuts !== undefined) {
                     if (!Array.isArray(parsed.enabledShortcuts)) {
                         return { ok: false, error: t("Invalid enabledShortcuts", "無效的 enabledShortcuts") };
@@ -2127,6 +2164,7 @@ const PREFERENCE_KEYS = new Set([
     "language",
     "uiFontSize",
     "uiDensity",
+    "menuMode",
     "zhConverterEngine",
     "updateCheckMode",
     "autoBadgeExcludedApps",
@@ -2147,6 +2185,7 @@ function createPreferencesController(deps) {
     function setPreference(key, value) {
         if (!PREFERENCE_KEYS.has(key)) return currentState.settings;
         if (key === "uiDensity" && !DENSITIES.includes(value)) return currentState.settings;
+        if (key === "menuMode" && !MENU_MODES.includes(value)) return currentState.settings;
         if (key === "badgeTheme" && (typeof value !== "string" || !Object.prototype.hasOwnProperty.call(BADGE_THEMES, value))) return currentState.settings;
         if (key === "badgeIcon" && !BADGE_ICONS.includes(value)) return currentState.settings;
         if (key === "language" && !["en", "zh-Hant"].includes(value)) return currentState.settings;

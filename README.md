@@ -34,6 +34,12 @@ In **Appearance & General → Pinned Actions**, click **Pin** to put up to six a
 
 **Backup & Updates** exports searches and pins with your other settings. Import replaces all settings, so older backups without these fields clear searches and pins. Review the destination sites and back up your settings before importing.
 
+## Compact Selection Menu
+
+Choose **Appearance & General → Trigger & Behavior → Selection Menu → Compact**. **Full** is the default. Compact mode shows visible pins first, then matching smart actions. If no pins are visible, the first three available single actions in your normal order take their place. Other single actions move to **More Actions**; existing submenus stay at the top level.
+
+This does not change your pins, normal order, interface density, quick toggles, or the paste menu without a selection. Open **More Actions** to use a shortcut for an item inside it.
+
 ## Available Actions
 
 All actions can be toggled and reordered individually in the Preferences window (items marked "Off" are disabled by default).

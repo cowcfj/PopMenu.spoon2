@@ -194,6 +194,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 rowItem(t("Hover Open Delay", "懸停展開延遲"), `${Math.round(settings.hoverOpenDelay * 1000)} ms`, null, "−", () => set("hoverOpenDelay", Math.max(0.02, Number((settings.hoverOpenDelay - 0.01).toFixed(2)))), "+", () => set("hoverOpenDelay", Math.min(0.30, Number((settings.hoverOpenDelay + 0.01).toFixed(2)))),),
                 rowItem(t("Auto-Hide Timeout", "自動隱藏時間"), `${settings.badgeAutoHideSeconds.toFixed(1)}${t(" s", " 秒")}`, null, "−", () => set("badgeAutoHideSeconds", Math.max(2, Number((settings.badgeAutoHideSeconds - 0.5).toFixed(1)))), "+", () => set("badgeAutoHideSeconds", Math.min(10, Number((settings.badgeAutoHideSeconds + 0.5).toFixed(1))))),
                 choices(settings, t("Chinese Converter", "簡繁轉換引擎"), "zhConverterEngine", [["auto", t("Auto", "自動")], ["opencc", "OpenCC"], ["macos", "macOS"]]),
+                choices(settings, t("Selection Menu", "選取選單"), "menuMode", [["full", t("Full", "完整")], ["compact", t("Compact", "精簡")]]),
             ],
             backup: [
                 rowItem(t("Export Settings…", "匯出設定…"), t("Export", "匯出"), () => runCommand("exportSettings")),

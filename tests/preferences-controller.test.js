@@ -164,6 +164,16 @@ test("preferences controller validates supported settings and saves accepted val
     assert.equal(saves(), 4);
 });
 
+test("preferences controller validates menu mode without changing order or pins", () => {
+    const { controller, state, saves } = makeController({ pinnedActionIds: ["paste"] });
+    controller.setPreference("menuMode", "compact");
+    controller.setPreference("menuMode", "auto");
+    assert.equal(state.settings.menuMode, "compact");
+    assert.deepEqual(state.settings.actionOrder, ["copy", "paste", "cut"]);
+    assert.deepEqual(state.settings.pinnedActionIds, ["paste"]);
+    assert.equal(saves(), 1);
+});
+
 test("preferences controller enables a known action and persists it", () => {
     const { controller, state, saves } = makeController();
 

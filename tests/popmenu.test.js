@@ -269,15 +269,15 @@ function startSpoon(t, settings) {
     return env;
 }
 
-for (const [paste, pastePlain, expected] of [
+for (const menuMode of ["full", "compact"]) for (const [paste, pastePlain, expected] of [
     [true, true, ["P", "V"]],
     [true, false, ["V"]],
     [false, true, ["P"]],
     [false, false, []],
 ]) {
-    test(`menu: honors paste toggles without selection (${paste}, ${pastePlain})`, (t) => {
+    test(`${menuMode} menu: honors paste toggles without selection (${paste}, ${pastePlain})`, (t) => {
         const env = startSpoon(t, {
-            useClipboardFallback: false,
+            menuMode, useClipboardFallback: false,
             actionOrder: ["paste_plain", "paste"],
             actionEnabled: { paste, paste_plain: pastePlain },
         });
@@ -359,6 +359,59 @@ test("menu: pin the whole Shortcuts menu and keep all-disabled fallback", (t) =>
     for (const item of env.quickActions()) if (item.checked) item.fn();
     assert.deepEqual(env.popup("abc").map(item => item.title), ["(All actions are disabled)", "-", "Preferences…"]);
 });
+
+test("settings: menu mode defaults to full and stays independent of density", t => {
+    const roundTrip = settingsRoundTrip(t);
+    assert.equal(roundTrip({ uiDensity: "compact" }).menuMode, "full");
+    assert.equal(roundTrip({ menuMode: "other" }).menuMode, "full");
+    assert.equal(roundTrip({ menuMode: "compact", uiDensity: "standard" }).menuMode, "compact");
+});
+
+function menuLeaves(items) {
+    assert.ok(items.length && items[0].title !== "-" && items.at(-1).title !== "-");
+    assert.ok(!items.some((item, i) => item.title === "-" && items[i - 1]?.title === "-"));
+    return items.flatMap(item => item.menu ? menuLeaves(item.menu) : item.fn ? [[item.title, item.shortcut]] : []);
+}
+
+test("compact menu: pins, context and More expose the same actions as full, exactly once", t => {
+    const settings = { customSearches: [search], enabledShortcuts: [{ id: "one", name: "Test" }],
+        pinnedActionIds: ["copy", "openlink"], searchEngineURL: "https://example.org/find?q=" };
+    const text = "https://example.org";
+    const full = menuLeaves(startSpoon(t, settings).popup(text));
+    const env = startSpoon(t, { ...settings, menuMode: "compact" });
+    const items = env.popup(text);
+    assert.deepEqual(items.map(item => item.title), ["Copy", "Open Link: example.org", "-", "More Actions",
+        "Chinese Converter", "Change Case", "macOS Shortcuts", "-", "Preferences…"]);
+    assert.deepEqual(menuLeaves(items).sort(), full.sort());
+    assert.equal(items[3].menu.some(item => item.menu), false);
+    assert.deepEqual(env.openedURLs, []);
+    items[3].menu.find(item => item.shortcut === "S").fn();
+    items[3].menu.find(item => item.title === search.name).fn();
+    assert.deepEqual(env.openedURLs, ["https://example.org/find?q=https%3A%2F%2Fexample.org",
+        "https://github.com/search?q=https%3A%2F%2Fexample.org&type=code"]);
+    const toggle = env.quickActions().find(item => item.title === "Copy");
+    toggle.fn();
+    assert.equal(env.popup(text)[0].shortcut, "O");
+    toggle.fn();
+    assert.equal(env.popup(text)[0].shortcut, "C");
+    assert.deepEqual(env.popup("hi@example.org").slice(0, 4).map(item => item.title),
+        ["Copy", "-", "Send Email: hi@example.org", "-"]);
+});
+
+for (const pins of [[], ["shortcuts", "openlink"]]) {
+    test(`compact menu: three visible singles with ${pins.length} inapplicable pins`, t => {
+        const env = startSpoon(t, { menuMode: "compact", pinnedActionIds: pins,
+            actionOrder: ["zh_convert", "copy", "cut", "paste", "paste_plain"], actionEnabled: { cut: false } });
+        const menu = env.popup("plain");
+        assert.deepEqual(menu.slice(0, 5).map(item => item.title), ["Copy", "Paste", "Paste as Plain Text", "-", "More Actions"]);
+        assert.ok(!menu.some(item => item.title === "macOS Shortcuts"));
+        for (const item of env.quickActions()) if (item.checked && item.title !== "Open Link") item.fn();
+        assert.deepEqual(env.popup("plain").map(item => item.title), ["(No applicable actions)", "-", "Preferences…"]);
+        assert.deepEqual(env.popup("example.org").map(item => item.title), ["Open Link: example.org", "-", "Preferences…"]);
+        env.quickActions().find(item => item.title === "Open Link").fn();
+        assert.deepEqual(env.popup("plain").map(item => item.title), ["(All actions are disabled)", "-", "Preferences…"]);
+    });
+}
 
 function shortcutEnv(t, output = "copy") {
     const env = startSpoon(t, { enabledShortcuts: [{ id: "test", name: "Demo", output }] });

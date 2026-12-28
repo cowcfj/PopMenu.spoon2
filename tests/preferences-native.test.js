@@ -554,7 +554,7 @@ test("backup: invalid custom definitions preserve current settings", async (t) =
     ui.click("Appearance & General");
     ui.click("Configure…", 5);
     const item = { id: "custom:1", name: "Example", urlTemplate: "https://example.org/{text}" };
-    for (const fields of [{ customSearches: {} }, { customSearches: [item, item] }, { customSearches: [{ ...item, urlTemplate: "http://bad.org/{text}" }] },
+    for (const fields of [{ menuMode: "bad" }, { customSearches: {} }, { customSearches: [item, item] }, { customSearches: [{ ...item, urlTemplate: "http://bad.org/{text}" }] },
         { customSearches: [{ ...item, urlTemplate: "https://example.org/a/../search?q={text}" }] },
         { customSearches: [{ ...item, name: "偏好設定…" }] }, { pinnedActionIds: "copy" }, { pinnedActionIds: [null] }]) {
         hs.osascript = { javascript: async () => ({ success: true, result: JSON.stringify({ uiFontSize: 12, ...fields }) }) };
@@ -870,6 +870,13 @@ test("preferences: full segment backgrounds invoke the active callback once and 
     hit("English", 0, 94)();
     assert.equal(ui.settings.language, "en");
     ui.click("← General");
+    hit("Configure…", 2)();
+    assert.equal(ui.buttons("Full").length, 1);
+    hit("Compact", 0, 94)();
+    assert.equal(ui.settings.menuMode, "compact");
+    hit("Full", 0, 2)();
+    assert.equal(ui.settings.menuMode, "full");
+    ui.click("← General");
     hit("Configure…", 1)();
     hit("Amber", 0, 2)();
     assert.equal(ui.settings.badgeTheme, "amber");
@@ -1103,8 +1110,27 @@ test("preferences: quick toggles update visible controls and disabled pins witho
     assert.equal(ui.shown, shown);
 });
 
+test("menu mode survives density changes and reopening without affecting pins", t => {
+    const ui = preferences(t, { language: "zh-Hant", pinnedActionIds: ["paste"] });
+    ui.click("外觀與一般設定");
+    ui.click("設定…", 2);
+    ui.click("精簡");
+    assert.equal(ui.settings.menuMode, "compact");
+    ui.click("← 返回");
+    ui.click("設定…", 0);
+    ui.click("標準");
+    ui.window.hide();
+    ui.spoon.openPreferencesWindow();
+    ui.click("外觀與一般設定");
+    ui.click("設定…", 2);
+    assert.equal(ui.settings.menuMode, "compact");
+    ui.click("完整");
+    assert.equal(ui.settings.uiDensity, "standard");
+    assert.deepEqual(ui.settings.pinnedActionIds, ["paste"]);
+});
+
 test("backup: export reset import restores shortcuts, search and pins with both orders", async (t) => {
-    const ui = preferences(t, { enabledShortcuts: [{ id: "a", name: "A", output: "preview" }] });
+    const ui = preferences(t, { menuMode: "compact", enabledShortcuts: [{ id: "a", name: "A", output: "preview" }] });
     const finish = mockFileDialog();
     let backup;
     hs.osascript = { javascript: async script => {
@@ -1139,6 +1165,7 @@ test("backup: export reset import restores shortcuts, search and pins with both 
     ui.confirm(0);
     assert.deepEqual(ui.settings.customSearches, []);
     assert.deepEqual(ui.settings.pinnedActionIds, []);
+    assert.equal(ui.settings.menuMode, "full");
     general(ui, 5);
     ui.click("Import");
     finish("/example/settings.json");
