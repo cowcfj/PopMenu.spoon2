@@ -191,7 +191,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     async function runCommand(name) {
         const request = ++generation;
         try {
-            const result = await commands[name]?.();
+            const result = name === "importSettings"
+                ? await commands.importSettings(() => request === generation)
+                : await commands[name]?.();
             if (request !== generation) return;
             let message = result?.fileName || "";
             if (name === "scanShortcuts") {

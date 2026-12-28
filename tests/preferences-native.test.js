@@ -576,6 +576,7 @@ test("preferences: delayed import must not reopen a hidden window", async (t) =>
     finish("/example/layout.json");
     await finishCommand();
     assert.equal(ui.shown, 1);
+    assert.deepEqual(ui.settings, { uiFontSize: 16 });
     ui.spoon.openPreferencesWindow();
     assert.equal(ui.shown, 2);
     assert.equal(ui.buttons("On").length, 19);
@@ -1002,4 +1003,97 @@ test("preferences: retired edits, choosers and confirmations cannot mutate or re
     ui.spoon.stop();
     submit(0, "https://old.example.org/{text}");
     assert.deepEqual(ui.settings, saved);
+});
+
+test("backup: export reset import restores search and pins with both orders", async (t) => {
+    const ui = preferences(t);
+    const finish = mockFileDialog();
+    let backup;
+    hs.osascript = { javascript: async script => {
+        const write = script.match(/const text = (.*);/);
+        if (write) backup = JSON.parse(write[1]);
+        return { success: true, result: write ? true : backup };
+    } };
+    general(ui, 6);
+    ui.click("Add");
+    ui.submit(0, "Docs");
+    ui.submit(0, "https://example.org/search?q={text}");
+    ui.click("Actions & Order");
+    ui.click("Off", 19);
+    ui.click("↑", 18);
+    general(ui, 7);
+    for (const title of ["Copy", "Docs"]) {
+        ui.click("Pin");
+        choose(ui, title);
+    }
+    ui.click("↑");
+    const expected = structuredClone(ui.settings);
+    assert.deepEqual(expected.pinnedActionIds, ["custom:1", "copy"]);
+    assert.equal(expected.actionOrder[18], "custom:1");
+    assert.equal(expected.actionEnabled["custom:1"], false);
+    general(ui, 5);
+    ui.click("Export");
+    finish("/example/settings.json");
+    await finishCommand();
+    assert.deepEqual(JSON.parse(backup), expected);
+    ui.click("Reset Defaults");
+    ui.confirm(0);
+    assert.deepEqual(ui.settings.customSearches, []);
+    assert.deepEqual(ui.settings.pinnedActionIds, []);
+    general(ui, 5);
+    ui.click("Import");
+    finish("/example/settings.json");
+    await finishCommand();
+    assert.deepEqual(ui.settings, expected);
+    ui.click("Actions & Order");
+    assert.ok(ui.texts().includes("Docs"));
+});
+
+test("backup: same-size replacement renews definitions and invalidates pending edits; old backups still load", async (t) => {
+    const ui = preferences(t, { customSearches: sites(1) });
+    const finish = mockFileDialog();
+    general(ui, 6);
+    ui.click("Edit…");
+    ui.submit(0, "Retired");
+    const pending = ui.submit;
+    const replacement = { id: "custom:5", name: "New", urlTemplate: "https://docs.example.org/{text}" };
+    const load = async fields => {
+        general(ui, 5);
+        hs.osascript = { javascript: async () => ({ success: true, result: JSON.stringify(fields) }) };
+        ui.click("Import");
+        finish("/example/new.json");
+        await finishCommand();
+    };
+    await load({ customSearches: [replacement], pinnedActionIds: ["custom:1", "custom:5", "custom:5"] });
+    pending(0, "https://old.example.org/{text}");
+    assert.deepEqual(ui.settings.customSearches, [replacement]);
+    assert.deepEqual(ui.settings.pinnedActionIds, ["custom:5"]);
+    ui.click("Actions & Order");
+    assert.equal(ui.created, 1);
+    assert.ok(ui.texts().includes("New") && !ui.texts().includes("Site 1"));
+    await load({ actionOrder: ["copy", "paste"], actionEnabled: { copy: false }, excludedApps: ["test.App"] });
+    assert.deepEqual(ui.settings.customSearches, []);
+    assert.deepEqual(ui.settings.pinnedActionIds, []);
+    assert.deepEqual(ui.settings.autoBadgeExcludedApps, ["test.App"]);
+    assert.equal(ui.settings.actionEnabled.copy, false);
+    assert.equal(ui.settings.actionOrder.length, 19);
+});
+
+test("backup: late import cannot replace a newer edit after leaving the page", async (t) => {
+    const ui = preferences(t, { customSearches: sites(1) });
+    const finish = mockFileDialog();
+    let resolveRead;
+    hs.osascript = { javascript: () => new Promise(resolve => { resolveRead = resolve; }) };
+    general(ui, 5);
+    ui.click("Import");
+    finish("/example/old.json");
+    await finishCommand();
+    general(ui, 6);
+    ui.click("Edit…");
+    ui.submit(0, "Newer");
+    ui.submit(0, "https://example.org/{text}");
+    resolveRead({ success: true, result: '{"customSearches":[]}' });
+    await finishCommand();
+    assert.equal(ui.settings.customSearches[0]?.name, "Newer");
+    assert.ok(ui.texts().includes("Newer · example.org"));
 });

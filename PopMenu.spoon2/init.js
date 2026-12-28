@@ -1946,7 +1946,8 @@ function exportSettingsToFile() {
         });
 }
 
-function importSettingsFromFile() {
+function importSettingsFromFile(isCurrent) {
+    const window = state.prefsWindow;
     const promptText = t("Select a PopMenu settings file (JSON) to import", "選擇要匯入的 PopMenu 設定檔（JSON）");
     const script = `
         activate
@@ -1970,10 +1971,11 @@ function importSettingsFromFile() {
                 };
             }
             const filePath = String(res.result || "").trim();
-            if (!filePath) {
+            if (!filePath || !isCurrent()) {
                 return { ok: false, canceled: true, settings: state.settings };
             }
             return readTextFileUTF8(filePath).then((raw) => {
+                if (!isCurrent()) return { ok: false, canceled: true };
                 if (raw === null) {
                     return { ok: false, error: t("Failed to read file", "讀取檔案失敗"), settings: state.settings };
                 }
@@ -2017,8 +2019,8 @@ function importSettingsFromFile() {
         })
         .catch((err) => ({ ok: false, error: t("Import failed: ", "匯入失敗：") + err, settings: state.settings }))
         .finally(() => {
-            setPrefsWindowLevel("floating");
-            reactivateHammerspoon();
+            if (window === state.prefsWindow) setPrefsWindowLevel("floating");
+            if (isCurrent()) reactivateHammerspoon();
         });
 }
 
