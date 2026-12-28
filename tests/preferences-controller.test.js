@@ -179,6 +179,20 @@ test("preferences controller validates supported settings and saves accepted val
     assert.equal(saves(), 4);
 });
 
+test("preferences: disabling Shortcuts invalidates pending output before reenable", () => {
+    let retired = 0;
+    const { controller } = makeController({ actionOrder: ["copy", "shortcuts"], actionEnabled: { shortcuts: true, copy: true } }, {
+        actionDefs: [{ id: "shortcuts", label: "macOS Shortcuts" }, { id: "copy", label: "Copy" }],
+        invalidateShortcutOutput() { retired++; },
+    });
+    controller.setActionEnabled("copy", false);
+    controller.setPreference("enabled", false);
+    assert.equal(retired, 0);
+    controller.setActionEnabled("shortcuts", false);
+    controller.setActionEnabled("shortcuts", true);
+    assert.equal(retired, 1);
+});
+
 test("preferences controller validates menu mode without changing order or pins", () => {
     const { controller, state, saves } = makeController({ pinnedActionIds: ["paste"] });
     controller.setPreference("menuMode", "compact");

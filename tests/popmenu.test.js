@@ -447,6 +447,25 @@ for (const menuMode of ["full", "compact"]) {
     });
 }
 
+for (const [language, prefix] of [["en", "Search: "], ["zh-Hant", "搜尋："]]) {
+    test(`smart: generated search titles never hide another destination (${language})`, t => {
+        const legacy = { ...search, name: "Copy RGB" };
+        const other = { id: "custom:2", name: prefix + legacy.name, urlTemplate: "https://example.org/{text}" };
+        const env = startSpoon(t, { language, customSearches: [other, legacy], pinnedActionIds: [legacy.id, other.id] });
+        const [first, second] = env.popup("#fff");
+        assert.notEqual(first.title, second.title);
+        assert.ok(first.title.includes("github.com"));
+        assert.equal(second.title, other.name);
+        first.fn();
+        second.fn();
+        assert.deepEqual(env.openedURLs, ["https://github.com/search?q=%23fff&type=code", "https://example.org/%23fff"]);
+        if (language === "en") {
+            const toggles = env.quickActions().map(item => item.title);
+            for (const item of [first, second]) assert.equal(toggles.filter(title => title === item.title).length, 1);
+        }
+    });
+}
+
 test("smart: legacy search and conversion stay distinct and executable in Chinese", t => {
     const env = startSpoon(t, { language: "zh-Hant", customSearches: [{ ...search, name: "複製 RGB" }],
         actionEnabled: { hex_rgb: true }, pinnedActionIds: [search.id, "hex_rgb"] });
@@ -604,6 +623,45 @@ test("shortcut: preview truncates by code point and line, but retry copies the c
     env.windows[1].hide();
     env.windows[1].buttons["Copy Full Text"]();
     assert.equal(env.board.changeCount, 1);
+});
+
+test("shortcut: a result during Cmd+C polling cannot become the new selection", async t => {
+    const env = shortcutEnv(t);
+    const pending = env.run();
+    env.popup("");
+    assert.deepEqual(env.keys.at(-1), [["cmd"], "c", "test.A"]);
+    await env.finish(pending, "#def");
+    env.advance(250);
+    assert.equal(env.board.changeCount, 0);
+    assert.equal(env.windows.length, 1);
+    assert.ok(!env.popups.at(-1).some(item => item.shortcut === "S"));
+    assert.ok(!env.notifications.includes("Shortcut result copied"));
+    env.windows[0].buttons["Copy Full Text"]();
+    assert.equal(env.board.readString(), "#def");
+});
+
+test("shortcut: explicit preview copy during fallback is not captured or restored away", async t => {
+    const env = shortcutEnv(t, "preview");
+    await env.finish(env.run(), "preview result");
+    env.popup("");
+    const count = env.popups.length;
+    env.windows[0].buttons["Copy Full Text"]();
+    env.advance(250);
+    assert.equal(env.board.readString(), "preview result");
+    assert.equal(env.popups.length, count);
+});
+
+test("shortcut: disabling then reenabling via quick toggle permanently retires the old run", async t => {
+    const env = shortcutEnv(t);
+    const pending = env.run();
+    const toggle = () => env.quickActions().find(item => item.title === "macOS Shortcuts").fn();
+    toggle();
+    toggle();
+    await env.finish(pending, "stale");
+    assert.equal(env.board.changeCount, 0);
+    assert.equal(env.windows.length, 0);
+    await env.finish(env.run(), "fresh");
+    assert.equal(env.board.readString(), "fresh");
 });
 
 test("shortcut: late completions cannot overwrite newer work, disabled actions or stop", async (t) => {

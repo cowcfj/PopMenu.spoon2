@@ -141,11 +141,22 @@ function normalizeCustomSearches(value, builtIns = ACTION_DEFS) {
 }
 
 function getActionDefs(settings, builtIns = ACTION_DEFS) {
-    return builtIns.concat((settings.customSearches || []).map(({ id, name, urlTemplate }) => {
+    const searches = settings.customSearches || [];
+    const names = new Set(searches.map(item => item.name.toLowerCase()));
+    return builtIns.concat(searches.map(({ id, name, urlTemplate }) => {
+        const host = validateSearchTemplate(urlTemplate).host;
         const legacy = LEGACY_SEARCH_NAMES.has(name.toLowerCase());
+        // Even a generated prefix or host suffix can already be a saved search name.
+        function displayName(prefix) {
+            if (!legacy) return name;
+            let title = prefix + name;
+            if (names.has(title.toLowerCase())) title += ` · ${host}`;
+            while (names.has(title.toLowerCase())) title += ` · ${id}`;
+            return title;
+        }
         return {
-            id, label: legacy ? `Search: ${name}` : name, labelZh: legacy ? `搜尋：${name}` : name,
-            desc: validateSearchTemplate(urlTemplate).host, group: "custom", urlTemplate,
+            id, label: displayName("Search: "), labelZh: displayName("搜尋："),
+            desc: host, group: "custom", urlTemplate,
             icon: () => makeSymbolIcon("magnifyingglass"), defaultEnabled: true,
         };
     }));
@@ -1074,7 +1085,10 @@ function scanInputShortcuts() {
 
 function copyResult(text) {
     try {
-        return hs.pasteboard.writeString(text) !== false;
+        if (hs.pasteboard.writeString(text) === false) return false;
+        // A manual copy must not be read back as the source app's selection.
+        stopTimer("fallbackPollTimer");
+        return true;
     } catch (_) {
         return false;
     }
@@ -1178,7 +1192,9 @@ async function runMacShortcut(shortcutItem, text) {
     }
     let reason;
     if (output === "copy") {
-        if (!Number.isFinite(before) || pasteboardChangeCount() !== before) {
+        if (state.fallbackPollTimer) {
+            reason = t("Reading a new selection. Not copied.", "正在讀取新選字，未自動複製。");
+        } else if (!Number.isFinite(before) || pasteboardChangeCount() !== before) {
             reason = t("Clipboard changed or unavailable. Not copied.", "剪貼簿已變更或無法確認，未自動複製。");
         } else if (copyResult(result)) {
             showToast(t("Shortcut result copied", "已複製捷徑結果"));
@@ -2268,6 +2284,7 @@ function createPreferencesController(deps) {
 
     function setActionEnabled(id, enabled) {
         if (!knownAction(id)) return currentState.settings;
+        if (id === "shortcuts" && !enabled) deps.invalidateShortcutOutput?.();
         currentState.settings.actionEnabled[id] = !!enabled;
         return save();
     }
@@ -2699,8 +2716,7 @@ function buildQuickToggleSubmenu() {
             checked: enabledMap[def.id] !== false,
             fn: () => {
                 if (state.settings.actionEnabled !== enabledMap || !Object.hasOwn(enabledMap, def.id)) return;
-                enabledMap[def.id] = enabledMap[def.id] === false;
-                saveSettings();
+                createLivePreferencesController().setActionEnabled(def.id, enabledMap[def.id] === false);
                 state.prefsView?.refresh();
                 showToast(
                     (state.settings.actionEnabled[def.id] ? t("Enabled: ", "已開啟：") : t("Disabled: ", "已停用：")) +

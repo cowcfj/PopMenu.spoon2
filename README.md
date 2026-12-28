@@ -58,7 +58,7 @@ Enable either conversion in **Actions & Order** (20 actions per page). The menu 
 
 Timestamps must have 10 digits (seconds) or 13 digits (milliseconds), no leading zero, and fall between `1000000000` seconds inclusive and `4102444800` exclusive. For example, `1700000000123` in Taipei gives `2023-11-15 06:13:20.123 +08:00`. Some phone numbers and IDs also match, so check the date first.
 
-An older custom search with the same name keeps its settings and appears with a **Search:** prefix. You can edit its URL without renaming it. New searches must use a different name.
+An older custom search with the same name keeps its settings and appears with a **Search:** prefix. If that label is already taken, the destination domain is shown too. You can edit its URL without renaming it. New searches must use a different name.
 
 ### Search & Clipboard
 
@@ -97,7 +97,7 @@ PopMenu can pass your selected text directly into macOS **Shortcuts**:
 
 - **Auto-Scan**: Uses `Shortcuts Events` to scan all Shortcuts configured to **Accepts Input**.
 - **Choose an output per shortcut**: Open **Appearance & General → macOS Shortcuts → Scan**. Click the current mode next to a shortcut. **Copy** (the default for older settings) copies nonblank text with its original spacing. **Preview** shows up to 240 characters or six lines; **Copy Full Text** copies the entire result. **Ignore** runs the shortcut but discards its output. **Off** removes it from the submenu.
-- **Keep your latest copy**: If the clipboard has changed since you started the shortcut, or its state cannot be verified, PopMenu previews the result instead of overwriting the clipboard. A newer run supersedes an older result. Closing the preview discards the result. This does not cancel a running shortcut or prevent the shortcut itself from changing the clipboard.
+- **Keep your latest copy**: If PopMenu is reading a new selection via the clipboard, the clipboard has changed since the shortcut started, or its state cannot be verified, PopMenu previews the result instead of overwriting the clipboard. Starting another shortcut or disabling the macOS Shortcuts action discards pending results. Closing the preview discards the result. This does not cancel a running shortcut or prevent the shortcut itself from changing the clipboard.
 - **Name changes and backups**: You can edit enabled shortcuts without scanning again. A successful scan updates names by UUID, preserves output modes and marks missing shortcuts as **Not found** until you turn them off or scan again. Settings backups include modes, not results. Only run shortcuts you trust with the selected text.
 - **Permission**: On first scan or run, allow Hammerspoon 2 to control **Shortcuts Events** in **System Settings → Privacy & Security → Automation**.
 
