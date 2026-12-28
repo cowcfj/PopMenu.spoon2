@@ -195,16 +195,29 @@ test("preferences controller reset restores defaults and persists", () => {
     assert.equal(saves(), 1);
 });
 
-test("preferences controller toggles shortcuts without duplicates", () => {
-    const { controller, state, saves } = makeController();
-
-    controller.toggleShortcut("app.open", "Open", true);
-    controller.toggleShortcut("app.open", "Open app", true);
-    controller.toggleShortcut("app.close", "Close", true);
-    controller.toggleShortcut("app.open", "Open app", false);
-
-    assert.deepEqual(state.settings.enabledShortcuts, [{ id: "app.close", name: "Close" }]);
+test("shortcut modes: rename by ID preserves order and output, no-op changes never save", () => {
+    const { controller: c, state, saves } = makeController();
+    assert.equal(typeof c.setShortcutMode, "function");
+    for (const args of [["", "A", "copy"], ["a", " ", "preview"], ["a", "A", "invalid"]]) {
+        assert.equal(c.setShortcutMode(...args).ok, false);
+    }
+    c.setShortcutMode("a", "First", "copy");
+    c.setShortcutMode("b", "Second", "ignore");
+    c.setShortcutMode("a", "First", "preview");
+    c.setShortcutMode("a", "First", "preview");
+    assert.equal(saves(), 3);
+    const scan = [{ id: "a", name: "New" }, { id: "other", name: "Second" }];
+    c.syncShortcutNames(scan);
+    c.syncShortcutNames(scan);
     assert.equal(saves(), 4);
+    assert.deepEqual(state.settings.enabledShortcuts, [
+        { id: "a", name: "New", output: "preview" }, { id: "b", name: "Second", output: "ignore" },
+    ]);
+    c.setShortcutMode("a", "New", "off");
+    c.setShortcutMode("a", "New", "off");
+    c.setShortcutMode("b", "Second", "copy");
+    assert.deepEqual(state.settings.enabledShortcuts, [{ id: "b", name: "Second" }]);
+    assert.equal(saves(), 6);
 });
 
 

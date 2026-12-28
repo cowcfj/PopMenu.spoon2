@@ -82,9 +82,9 @@ All actions can be toggled and reordered individually in the Preferences window 
 PopMenu can pass your selected text directly into macOS **Shortcuts**:
 
 - **Auto-Scan**: Uses `Shortcuts Events` to scan all Shortcuts configured to **Accepts Input**.
-- **Opt-In Selection**: In Preferences → **macOS Shortcuts**, click **Rescan** and check the shortcuts you want to expose. The **macOS Shortcuts** submenu appears once at least one shortcut is enabled.
-- **UUID-Based Name Sync**: Enabled shortcuts are tracked internally by UUID, so renaming a shortcut in the Shortcuts app keeps its display name in sync automatically.
-- **Execution & Output**: Passes the selected text as input; if the shortcut returns non-empty text, it is automatically copied to the clipboard with a toast notification.
+- **Choose an output per shortcut**: Open **Appearance & General → macOS Shortcuts → Scan**. Click the current mode next to a shortcut. **Copy** (the default for older settings) copies nonblank text with its original spacing. **Preview** shows up to 240 characters or six lines; **Copy Full Text** copies the entire result. **Ignore** runs the shortcut but discards its output. **Off** removes it from the submenu.
+- **Keep your latest copy**: If the clipboard has changed since you started the shortcut, or its state cannot be verified, PopMenu previews the result instead of overwriting the clipboard. A newer run supersedes an older result. Closing the preview discards the result. This does not cancel a running shortcut or prevent the shortcut itself from changing the clipboard.
+- **Name changes and backups**: You can edit enabled shortcuts without scanning again. A successful scan updates names by UUID, preserves output modes and marks missing shortcuts as **Not found** until you turn them off or scan again. Settings backups include modes, not results. Only run shortcuts you trust with the selected text.
 - **Permission**: On first scan or run, allow Hammerspoon 2 to control **Shortcuts Events** in **System Settings → Privacy & Security → Automation**.
 
 ## Requirements

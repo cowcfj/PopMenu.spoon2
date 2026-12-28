@@ -599,10 +599,77 @@ test("preferences: scan results and status belong to the initiating section", as
     ui.click("Scan");
     finish("id1\x1fTest Shortcut");
     await finishCommand();
-    ui.click("Disabled");
+    ui.click("Off");
+    choose(ui, "Copy");
     assert.deepEqual(ui.settings.enabledShortcuts, [{ id: "id1", name: "Test Shortcut" }]);
-    ui.click("Enabled");
+    ui.click("Copy");
+    choose(ui, "Off");
     assert.deepEqual(ui.settings.enabledShortcuts, []);
+});
+
+test("shortcuts: a late scan never rewrites names after a new scan or hiding", async (t) => {
+    const ui = preferences(t, { enabledShortcuts: [{ id: "a", name: "Old", output: "preview" }, { id: "b", name: "Lost" }] });
+    general(ui, 3);
+    const stale = mockFileDialog();
+    ui.click("Scan");
+    const current = mockFileDialog();
+    ui.click("Scan");
+    current("c\x1fOther\x1ea\x1fNew");
+    await finishCommand();
+    stale("a\x1fStale");
+    await finishCommand();
+    assert.deepEqual(ui.settings.enabledShortcuts, [{ id: "a", name: "New", output: "preview" }, { id: "b", name: "Lost" }]);
+    assert.ok(ui.texts().includes("Lost · Not found"));
+    assert.ok(ui.texts().indexOf("New") < ui.texts().indexOf("Other"));
+    ui.click("Copy");
+    choose(ui, "Off");
+    ui.click("Scan");
+    ui.window.hide();
+    current("a\x1fHidden");
+    await finishCommand();
+    assert.deepEqual(ui.settings.enabledShortcuts, [{ id: "a", name: "New", output: "preview" }]);
+});
+
+test("shortcuts: existing modes work before scanning; canceled and retired choices cannot save", async (t) => {
+    const enabledShortcuts = Array.from({ length: 24 }, (_, i) => ({ id: `s${i}`, name: `Item ${i}` }));
+    const ui = preferences(t, { enabledShortcuts });
+    general(ui, 3);
+    assert.ok(ui.texts().includes("Item 0"));
+    ui.click("Copy");
+    assert.ok(ui.chooser.choices.some(choice => choice.text === "✓ Copy"));
+    ui.chooser.onSelect(null);
+    ui.click("Copy");
+    const previous = ui.chooser;
+    ui.click("Next");
+    previous.onSelect(previous.choices.find(c => c.text === "Preview"));
+    ui.click("Copy");
+    ui.window.hide();
+    choose(ui, "Ignore");
+    assert.deepEqual(ui.settings.enabledShortcuts, enabledShortcuts);
+    ui.spoon.openPreferencesWindow();
+    general(ui, 3);
+    ui.click("Copy");
+    choose(ui, "Ignore");
+    assert.equal(ui.settings.enabledShortcuts[0].output, "ignore");
+    hs.task = { create() { throw new Error("denied"); } };
+    ui.click("Scan");
+    await finishCommand();
+    assert.ok(ui.texts().some(s => s.includes("Automation")));
+    assert.ok(!ui.texts().some(s => s.includes("Not found")));
+    assert.equal(ui.buttons("Ignore").length, 1);
+});
+
+test("backup: invalid shortcut output rejects the whole import", async (t) => {
+    const ui = preferences(t, { language: "en" });
+    general(ui, 5);
+    const finish = mockFileDialog();
+    const raw = JSON.stringify({ language: "zh-Hant", enabledShortcuts: [{ id: "a", name: "A", output: "replace" }] });
+    hs.osascript = { javascript: async () => ({ success: true, result: raw }) };
+    ui.click("Import");
+    finish("/example/invalid.json");
+    await finishCommand();
+    assert.deepEqual(ui.settings, { language: "en" });
+    assert.ok(ui.texts().some(s => s.includes("enabledShortcuts[0].output")));
 });
 
 test("preferences: report converter availability and version, and honor timing boundaries", (t) => {
@@ -1036,8 +1103,8 @@ test("preferences: quick toggles update visible controls and disabled pins witho
     assert.equal(ui.shown, shown);
 });
 
-test("backup: export reset import restores search and pins with both orders", async (t) => {
-    const ui = preferences(t);
+test("backup: export reset import restores shortcuts, search and pins with both orders", async (t) => {
+    const ui = preferences(t, { enabledShortcuts: [{ id: "a", name: "A", output: "preview" }] });
     const finish = mockFileDialog();
     let backup;
     hs.osascript = { javascript: async script => {
@@ -1062,6 +1129,7 @@ test("backup: export reset import restores search and pins with both orders", as
     assert.deepEqual(expected.pinnedActionIds, ["custom:1", "copy"]);
     assert.equal(expected.actionOrder[18], "custom:1");
     assert.equal(expected.actionEnabled["custom:1"], false);
+    assert.equal(expected.enabledShortcuts[0].output, "preview");
     general(ui, 5);
     ui.click("Export");
     finish("/example/settings.json");

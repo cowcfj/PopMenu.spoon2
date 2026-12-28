@@ -139,6 +139,7 @@ function getActionDefs(settings, builtIns = ACTION_DEFS) {
     })));
 }
 
+const SHORTCUT_OUTPUTS = ["copy", "preview", "ignore"];
 const DENSITIES = ["auto", "standard", "compact"];
 const BADGE_ICONS = ["menu", "sparkle", "bolt"];
 
@@ -176,7 +177,7 @@ function createDefaultSettings() {
         actionEnabled,
         customSearches: [],
         pinnedActionIds: [],
-        enabledShortcuts: [], // [{ id, name }] selected by user in Preferences
+        enabledShortcuts: [], // [{ id, name, output? }]; omitted output means copy
     };
 }
 
@@ -191,6 +192,11 @@ function normalizeAutoBadgeExcludedApps(value) {
 
 function isSystemExcludedApp(bundleID) {
     return SYSTEM_EXCLUDED_APPS.has(bundleID);
+}
+
+function shortcutSetting(id, name, output = "copy") {
+    if (output === "copy") return { id, name };
+    return { id, name, output: SHORTCUT_OUTPUTS.includes(output) ? output : "ignore" };
 }
 
 function mergeSettings(saved) {
@@ -273,7 +279,7 @@ function mergeSettings(saved) {
         const seenSc = new Set();
         merged.enabledShortcuts = merged.enabledShortcuts
             .filter((item) => item && typeof item.id === "string" && item.id.trim() && typeof item.name === "string" && item.name.trim())
-            .map((item) => ({ id: item.id.trim(), name: item.name.trim() }))
+            .map((item) => shortcutSetting(item.id.trim(), item.name.trim(), item.output))
             .filter((item) => {
                 if (seenSc.has(item.id)) return false;
                 seenSc.add(item.id);
@@ -392,6 +398,8 @@ const state = {
     statusMenuBar: null,
     prefsWindow: null,
     prefsView: null,
+    shortcutRun: 0,
+    shortcutPreview: null,
     eventTap: null,
     hotkey: null,
     appListener: null,
@@ -995,8 +1003,6 @@ function scanInputShortcuts() {
     `;
     return runAppleScriptSubprocess(script).then((res) => {
         if (!res || !res.success) {
-            const detail = (res && res.error) || "無法連線 Shortcuts Events";
-            console.log("[PopMenu] scanInputShortcuts failed: " + detail);
             return {
                 ok: false,
                 shortcuts: [],
@@ -1004,80 +1010,140 @@ function scanInputShortcuts() {
                     "Unable to scan Shortcuts. Allow Hammerspoon 2 Automation permission for Shortcuts Events.",
                     "無法掃描捷徑，請確認已允許 Hammerspoon 2 的「自動化 → Shortcuts Events」權限"
                 ),
-                settings: state.settings,
             };
         }
         const raw = res.result || "";
         const shortcuts = [];
-        const nameById = {};
+        const seen = new Set();
         if (raw) {
             raw.split("\u001e").forEach((entry) => {
                 const idx = entry.indexOf("\u001f");
                 if (idx <= 0) return;
                 const id = entry.slice(0, idx).trim();
                 const name = entry.slice(idx + 1).trim();
-                if (!id || !name) return;
+                if (!id || !name || seen.has(id)) return;
+                seen.add(id);
                 shortcuts.push({ id, name });
-                nameById[id] = name;
             });
         }
-        // Keep renamed shortcuts in sync while preserving user opt-in selection
-        let changed = false;
-        const synced = (state.settings.enabledShortcuts || []).map((item) => {
-            if (nameById[item.id] && nameById[item.id] !== item.name) {
-                changed = true;
-                return { id: item.id, name: nameById[item.id] };
-            }
-            return item;
-        });
-        if (changed) {
-            state.settings.enabledShortcuts = synced;
-            saveSettings();
-        }
-        return { ok: true, shortcuts, settings: state.settings };
+        return { ok: true, shortcuts };
     });
 }
 
-function runMacShortcut(shortcutItem, text) {
-    if (!shortcutItem || !shortcutItem.id) return;
-    const scName = shortcutItem.name || shortcutItem.id;
-    const escapedId = escapeAppleScriptString(shortcutItem.id);
-    const escapedInput = escapeAppleScriptString(text || "");
+function copyResult(text) {
+    try {
+        return hs.pasteboard.writeString(text) !== false;
+    } catch (_) {
+        return false;
+    }
+}
+
+function closeShortcutPreview(win) {
+    if (!win || state.shortcutPreview?.win !== win) return;
+    state.shortcutPreview = null;
+    try { win.destroy(); } catch (_) {}
+}
+
+function invalidateShortcutOutput() {
+    state.shortcutRun++;
+    closeShortcutPreview(state.shortcutPreview?.win);
+}
+
+function shortcutExcerpt(text) {
+    let excerpt = "", length = 0, lines = 1;
+    for (const ch of text) {
+        const isCRLF = ch === "\n" && excerpt.endsWith("\r");
+        if (!isCRLF && /[\r\n\u2028\u2029]/.test(ch)) lines++;
+        if (++length > 240 || lines > 6) return excerpt + "…";
+        excerpt += ch;
+    }
+    return excerpt;
+}
+
+function showShortcutPreview(name, text, reason) {
+    let win;
+    try {
+        const screen = hs.mouse.getCurrentScreen()?.frame || preferencesScreen();
+        const w = Math.min(520, screen.w - 24), h = Math.min(284, screen.h - 24);
+        win = hs.ui.window({ x: screen.x + (screen.w - w) / 2, y: screen.y + (screen.h - h) / 2, w, h });
+        state.shortcutPreview = { win, text };
+        win.titled(true).windowTitle(name).closable(true).allowKeyboardFocus(true).level("floating")
+            .onHide(() => closeShortcutPreview(win))
+            .onDestroy(() => { if (state.shortcutPreview?.win === win) state.shortcutPreview = null; });
+        win.vstack(() => {
+            if (reason) win.text(reason);
+            win.text(shortcutExcerpt(text)).frame({ w: "fill", h: "fill" });
+            win.hstack(() => {
+                win.spacer();
+                win.button(t("Close", "關閉")).onClick(() => closeShortcutPreview(win));
+                win.button(t("Copy Full Text", "複製全文")).onClick(() => {
+                    const current = state.shortcutPreview;
+                    if (current?.win !== win) return;
+                    if (copyResult(current.text)) closeShortcutPreview(win);
+                    else showToast(t("Copy failed", "複製失敗"));
+                });
+            }).spacing(10);
+        }).spacing(12).padding(16);
+        win.show();
+    } catch (_) {
+        closeShortcutPreview(win);
+        showToast(t("Unable to preview shortcut result", "無法預覽捷徑結果"));
+    }
+}
+
+async function runMacShortcut(shortcutItem, text) {
+    const { id, output = "copy" } = shortcutItem;
+    const settings = state.settings;
+    if (!settings.enabledShortcuts.includes(shortcutItem) || !settings.actionEnabled.shortcuts) return;
+    invalidateShortcutOutput();
+    const run = state.shortcutRun;
+    const before = output === "copy" ? pasteboardChangeCount() : null;
+    // Success is text, failures are numeric AppleScript codes, never the raw error (which may echo input).
     const script = `
-        tell application "Shortcuts Events"
-            set sc to first shortcut whose id is "${escapedId}"
-            set outVal to run sc with input "${escapedInput}"
-            try
-                return outVal as text
-            on error
-                return ""
-            end try
-        end tell
+        try
+            tell application "Shortcuts Events"
+                set sc to first shortcut whose id is "${escapeAppleScriptString(id)}"
+                set outVal to run sc with input "${escapeAppleScriptString(text)}"
+            end tell
+        on error errMsg number errNum
+            return errNum
+        end try
+        try
+            if outVal is missing value then return ""
+            return outVal as text
+        on error
+            return ""
+        end try
     `;
-    hs.osascript.applescript(script).then((res) => {
-        if (!res || !res.success) {
-            const detail = (res && (res.error || res.raw)) || t("Execution failed", "執行失敗");
-            showToast(
-                t(
-                    `Shortcut "${scName}" failed: ${truncateLabel(String(detail), 42)}`,
-                    `捷徑「${scName}」執行失敗：${truncateLabel(String(detail), 42)}`
-                ),
-                2.6
-            );
-            console.log("[PopMenu] Shortcut error (" + scName + "): " + JSON.stringify(res));
+    let res;
+    try {
+        res = await hs.osascript.applescript(script);
+    } catch (_) { /* Handled below, after checking whether this run is still current. */ }
+    if (run !== state.shortcutRun || settings !== state.settings || !settings.actionEnabled.shortcuts ||
+        !settings.enabledShortcuts.includes(shortcutItem) || (shortcutItem.output || "copy") !== output) return;
+    if (!res?.success || typeof res.result === "number") {
+        const code = res?.success ? res.result : Number(/\((-?\d+)\)\s*$/.exec(res?.raw || "")?.[1]);
+        if (code === -128) return;
+        showToast(code === -1743
+            ? t("Allow Automation → Shortcuts Events for Hammerspoon 2", "請允許 Hammerspoon 2 的「自動化 → Shortcuts Events」權限")
+            : t("Shortcut failed. Try scanning again.", "捷徑執行失敗，請嘗試重新掃描。"), 2.6);
+        return;
+    }
+    const result = res.result;
+    if (output === "ignore" || typeof result !== "string" || !result.trim()) {
+        showToast(t("Shortcut completed", "捷徑執行完成"));
+        return;
+    }
+    let reason;
+    if (output === "copy") {
+        if (!Number.isFinite(before) || pasteboardChangeCount() !== before) {
+            reason = t("Clipboard changed or unavailable. Not copied.", "剪貼簿已變更或無法確認，未自動複製。");
+        } else if (copyResult(result)) {
+            showToast(t("Shortcut result copied", "已複製捷徑結果"));
             return;
-        }
-        const out = typeof res.result === "string" ? res.result.trim() : "";
-        if (out && out !== "missing value") {
-            hs.pasteboard.writeString(out);
-            showToast(
-                t(`Ran "${scName}" and copied result`, `已執行「${scName}」並複製結果`),
-                1.8
-            );
-        } else {
-            showToast(t(`Ran "${scName}"`, `已執行「${scName}」`), 1.4);
-        }
-    });
+        } else reason = t("Copy failed. Try again below.", "複製失敗，請按下方按鈕重試。");
+    }
+    showShortcutPreview(shortcutItem.name, result, reason);
 }
 
 function revealInFinder(pathStr) {
@@ -2015,7 +2081,17 @@ function importSettingsFromFile(isCurrent) {
                     parsed.pinnedActionIds.some(id => typeof id !== "string" || !id.trim()))) {
                     return { ok: false, error: t("Invalid pinnedActionIds", "無效的 pinnedActionIds") };
                 }
-                state.settings = mergeSettings(parsed);
+                if (parsed.enabledShortcuts !== undefined) {
+                    if (!Array.isArray(parsed.enabledShortcuts)) {
+                        return { ok: false, error: t("Invalid enabledShortcuts", "無效的 enabledShortcuts") };
+                    }
+                    const invalid = parsed.enabledShortcuts.findIndex(item =>
+                        item?.output !== undefined && !SHORTCUT_OUTPUTS.includes(item.output));
+                    if (invalid >= 0) return { ok: false, error: t("Invalid ", "無效的 ") + `enabledShortcuts[${invalid}].output` };
+                }
+                const imported = mergeSettings(parsed);
+                invalidateShortcutOutput();
+                state.settings = imported;
                 saveSettings();
                 if (!state.settings.enabled) hideBadge();
                 rebuildBadgeAppearance(false);
@@ -2190,6 +2266,7 @@ function createPreferencesController(deps) {
     }
 
     function resetPreferences() {
+        deps.invalidateShortcutOutput?.();
         currentState.settings = makeDefaults();
         save();
         deps.rebuildBadgeAppearance(false);
@@ -2229,21 +2306,40 @@ function createPreferencesController(deps) {
         }
     }
 
-    function toggleShortcut(id, name, enabled) {
+    function setShortcutMode(id, name, mode) {
         id = typeof id === "string" ? id.trim() : "";
-        name = typeof name === "string" ? name.trim() : id;
-        const list = Array.isArray(currentState.settings.enabledShortcuts)
-            ? [...currentState.settings.enabledShortcuts]
-            : [];
-        const index = list.findIndex((item) => item.id === id);
-        if (enabled) {
-            if (index === -1 && id) list.push({ id, name });
-            else if (index >= 0) list[index] = { id, name };
-        } else if (index >= 0) {
-            list.splice(index, 1);
+        name = typeof name === "string" ? name.trim() : "";
+        if (!id || !name || (mode !== "off" && !SHORTCUT_OUTPUTS.includes(mode))) {
+            return { ok: false, error: "shortcut" };
         }
-        currentState.settings.enabledShortcuts = list;
-        return save();
+        const list = currentState.settings.enabledShortcuts;
+        const index = list.findIndex(item => item.id === id);
+        if (mode === "off") {
+            if (index < 0) return { ok: true };
+            list.splice(index, 1);
+        } else {
+            const next = shortcutSetting(id, name, mode);
+            if (index < 0) list.push(next);
+            else {
+                if (list[index].name === name && list[index].output === next.output) return { ok: true };
+                list[index] = next;
+            }
+        }
+        save();
+        return { ok: true };
+    }
+
+    function syncShortcutNames(shortcuts) {
+        const names = new Map(shortcuts.map(item => [item.id, item.name]));
+        let changed = false;
+        for (const item of currentState.settings.enabledShortcuts) {
+            const name = names.get(item.id);
+            if (name && name !== item.name) {
+                item.name = name;
+                changed = true;
+            }
+        }
+        if (changed) save();
     }
 
     return {
@@ -2265,7 +2361,8 @@ function createPreferencesController(deps) {
         resetPreferences,
         listRunningApps,
         loadRunningAppIcon,
-        toggleShortcut,
+        setShortcutMode,
+        syncShortcutNames,
     };
 }
 
@@ -2275,6 +2372,7 @@ function createLivePreferencesController() {
         actionDefs: ACTION_DEFS,
         saveSettings,
         defaults: createDefaultSettings,
+        invalidateShortcutOutput,
         hideBadge,
         rebuildBadgeAppearance,
         refreshStatusBar,
@@ -2809,6 +2907,7 @@ function shutdown() {
 }
 
 function stop() {
+    invalidateShortcutOutput();
     hideBadge();
     closePreferencesWindow(true);
     stopTimer("captureTimer");

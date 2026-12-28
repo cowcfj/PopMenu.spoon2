@@ -118,12 +118,43 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         ];
     }
 
+    function shortcutRows(settings) {
+        const labels = { off: t("Off", "關閉"), copy: t("Copy", "複製"), preview: t("Preview", "預覽"), ignore: t("Ignore", "忽略") };
+        const enabled = new Map(settings.enabledShortcuts.map(item => [item.id, item.output || "copy"]));
+        const found = new Set((shortcuts || []).map(item => item.id));
+        const items = settings.enabledShortcuts.concat((shortcuts || []).filter(item => !enabled.has(item.id)));
+        return [
+            rowItem(t("Scan Shortcuts", "掃描捷徑"), t("Scan", "掃描"), () => runCommand("scanShortcuts")),
+            ...items.map(({ id, name }) => {
+                const mode = enabled.get(id) || "off";
+                const missing = shortcuts && !found.has(id) ? t(" · Not found", " · 未找到") : "";
+                return rowItem(name + missing, labels[mode], () => {
+                    const request = ++generation;
+                    const options = Object.entries(labels).map(([value, label]) => ({
+                        mode: value, text: (value === mode ? "✓ " : "") + label,
+                    }));
+                    const chooser = hs.chooser.create().setChoices(options);
+                    chooser.placeholder = t(`Output: ${name}`, `輸出：${name}`);
+                    chooser.onSelect = choice => {
+                        if (request !== generation || settings !== controller.getPreferencesSnapshot().settings) return;
+                        invalidate();
+                        if (!choice || choice.mode === mode) return;
+                        controller.setShortcutMode(id, name, choice.mode);
+                        refresh();
+                    };
+                    chooser.show();
+                });
+            }),
+        ];
+    }
+
     function settingsRows(settings) {
         if (!section) {
             return Object.entries(sections).map(([key, title]) =>
                 rowItem(t(...title), t("Configure…", "設定…"), () => openSection(key)));
         }
         if (section === "pins") return pinRows(settings);
+        if (section === "shortcuts") return shortcutRows(settings);
         if (section === "customSearches") {
             if (!settings.customSearches.length) return [{ label: t("No custom searches yet", "尚未新增自訂搜尋") }];
             return settings.customSearches.map(item => rowItem(`${item.name} · ${definitions.get(item.id).desc}`,
@@ -164,16 +195,6 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 rowItem(t("Auto-Hide Timeout", "自動隱藏時間"), `${settings.badgeAutoHideSeconds.toFixed(1)}${t(" s", " 秒")}`, null, "−", () => set("badgeAutoHideSeconds", Math.max(2, Number((settings.badgeAutoHideSeconds - 0.5).toFixed(1)))), "+", () => set("badgeAutoHideSeconds", Math.min(10, Number((settings.badgeAutoHideSeconds + 0.5).toFixed(1))))),
                 choices(settings, t("Chinese Converter", "簡繁轉換引擎"), "zhConverterEngine", [["auto", t("Auto", "自動")], ["opencc", "OpenCC"], ["macos", "macOS"]]),
             ],
-            shortcuts: [
-                rowItem(t("Scan Shortcuts", "掃描捷徑"), t("Scan", "掃描"), () => runCommand("scanShortcuts")),
-                ...(shortcuts || []).map((shortcut) => {
-                    const enabled = (settings.enabledShortcuts || []).some((item) => item.id === shortcut.id);
-                    return rowItem(shortcut.name, enabled ? t("Enabled", "已開啟") : t("Disabled", "已關閉"), () => {
-                        controller.toggleShortcut(shortcut.id, shortcut.name, !enabled);
-                        refresh();
-                    });
-                }),
-            ],
             backup: [
                 rowItem(t("Export Settings…", "匯出設定…"), t("Export", "匯出"), () => runCommand("exportSettings")),
                 rowItem(t("Import Settings…", "匯入設定…"), t("Import", "匯入"), () => runCommand("importSettings")),
@@ -190,6 +211,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
 
     async function runCommand(name) {
         const request = ++generation;
+        const { settings } = controller.getPreferencesSnapshot();
         try {
             const result = name === "importSettings"
                 ? await commands.importSettings(() => request === generation)
@@ -197,9 +219,13 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             if (request !== generation) return;
             let message = result?.fileName || "";
             if (name === "scanShortcuts") {
-                shortcuts = result?.ok && Array.isArray(result.shortcuts) ? result.shortcuts : [];
-                message = t(`Found ${shortcuts.length} input shortcut(s)`, `找到 ${shortcuts.length} 個支援輸入的捷徑`);
-            }
+                if (settings !== controller.getPreferencesSnapshot().settings) return;
+                if (result?.ok) {
+                    shortcuts = result.shortcuts;
+                    controller.syncShortcutNames(shortcuts);
+                    message = t(`Found ${shortcuts.length} input shortcut(s)`, `找到 ${shortcuts.length} 個支援輸入的捷徑`);
+                }
+            } else if (name === "importSettings" && result?.ok) shortcuts = null;
             if (result?.canceled) message = t("Canceled", "已取消");
             refresh(result?.error || message);
         } catch (error) {
@@ -392,6 +418,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             .onButton((index) => {
                 if (request !== generation || index !== 0) return;
                 controller.resetPreferences();
+                shortcuts = null;
                 openTab(tab);
             }).show();
     }

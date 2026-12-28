@@ -37,6 +37,20 @@ function settingsRoundTrip(t) {
     };
 }
 
+test("settings: shortcut outputs round trip and unknown modes never opt into copying", (t) => {
+    const roundTrip = settingsRoundTrip(t);
+    const saved = roundTrip({ enabledShortcuts: [null, { id: "1", name: "Old" },
+        { id: "2", name: "Copy", output: "copy" }, { id: " 3 ", name: " Show ", output: "preview", extra: true },
+        { id: "3", name: "Duplicate" }, { id: "4", name: "Run", output: "ignore" },
+        { id: "5", name: "Future", output: "unknown" }, { id: "6", name: "Invalid", output: null }] });
+    assert.deepEqual(saved.enabledShortcuts, [
+        { id: "1", name: "Old" }, { id: "2", name: "Copy" }, { id: "3", name: "Show", output: "preview" },
+        { id: "4", name: "Run", output: "ignore" }, { id: "5", name: "Future", output: "ignore" },
+        { id: "6", name: "Invalid", output: "ignore" },
+    ]);
+    assert.deepEqual(roundTrip(saved).enabledShortcuts, saved.enabledShortcuts);
+});
+
 const search = { id: "custom:1", name: "GitHub Code", urlTemplate: "https://github.com/search?q={text}&type=code" };
 
 test("template: encode only text once in a query value or path", (t) => {
@@ -344,6 +358,159 @@ test("menu: pin the whole Shortcuts menu and keep all-disabled fallback", (t) =>
     assert.equal(items[0].menu[0].title, "Example");
     for (const item of env.quickActions()) if (item.checked) item.fn();
     assert.deepEqual(env.popup("abc").map(item => item.title), ["(All actions are disabled)", "-", "Preferences…"]);
+});
+
+function shortcutEnv(t, output = "copy") {
+    const env = startSpoon(t, { enabledShortcuts: [{ id: "test", name: "Demo", output }] });
+    env.calls = [];
+    env.windows = [];
+    hs.osascript = { applescript: script => new Promise((resolve, reject) => env.calls.push({ script, resolve, reject })) };
+    hs.ui = { window() {
+        const view = {
+            labels: [], buttons: {},
+            titled() { return this; }, windowTitle() { return this; }, closable() { return this; },
+            allowKeyboardFocus() { return this; }, level() { return this; }, padding() { return this; },
+            spacing() { return this; }, frame() { return this; }, spacer() { return this; },
+            vstack(fn) { fn(); return this; }, hstack(fn) { fn(); return this; },
+            text(label) { this.labels.push(label); return this; },
+            button(title) { this.title = title; return this; }, onClick(fn) { this.buttons[this.title] = fn; return this; },
+            onHide(fn) { this.hide = fn; return this; }, onDestroy(fn) { this.closed = fn; return this; },
+            show() { env.windows.push(this); }, destroy() { this.destroyed = true; this.closed?.(); },
+        };
+        return view;
+    } };
+    env.run = () => {
+        const before = env.calls.length;
+        const item = env.popup("private selection").find(entry => entry.title === "macOS Shortcuts");
+        assert.equal(env.calls.length, before);
+        item.menu[0].fn();
+        return env.calls.at(-1);
+    };
+    env.finish = async (call, result) => {
+        call.resolve({ success: true, result });
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    return env;
+}
+
+test("shortcut: copy retains exact whitespace, literal missing value, and skips empty results", async (t) => {
+    const env = shortcutEnv(t);
+    for (const text of ["  A\nB\n", "missing value"]) {
+        await env.finish(env.run(), text);
+        assert.equal(env.board.readString(), text);
+    }
+    for (const empty of [null, "", " \n\t"]) await env.finish(env.run(), empty);
+    assert.equal(env.board.changeCount, 2);
+    assert.deepEqual(env.keys, []);
+    assert.equal(env.windows.length, 0);
+});
+
+test("shortcut: ignore executes once without touching the pasteboard or preview", async (t) => {
+    const env = shortcutEnv(t, "ignore");
+    let reads = 0;
+    Object.defineProperty(env.board, "changeCount", { get() { reads++; return 0; } });
+    await env.finish(env.run(), "private output");
+    assert.equal(env.calls.length, 1);
+    assert.equal(reads, 0);
+    assert.equal(env.board.readString(), "original");
+    assert.equal(env.windows.length, 0);
+    assert.ok(!env.notifications.join().includes("private"));
+});
+
+test("shortcut: a later copy (even identical) or missing count falls back to explicit preview", async (t) => {
+    const env = shortcutEnv(t);
+    const pending = env.run();
+    env.board.writeString("original");
+    await env.finish(pending, "late");
+    assert.equal(env.board.readString(), "original");
+    assert.equal(env.windows.length, 1);
+    Object.defineProperty(env.board, "changeCount", { get() { throw new Error("unavailable"); } });
+    await env.finish(env.run(), "another");
+    assert.equal(env.board.readString(), "original");
+    assert.equal(env.windows.length, 2);
+    assert.ok(env.windows[0].destroyed);
+    env.windows[0].closed();
+    env.windows[0].buttons["Copy Full Text"]();
+    assert.equal(env.board.readString(), "original");
+    env.windows[1].buttons["Copy Full Text"]();
+    assert.equal(env.board.readString(), "another");
+});
+
+test("shortcut: preview truncates by code point and line, but retry copies the complete original once", async (t) => {
+    const env = shortcutEnv(t, "preview");
+    const text = "😀".repeat(240) + "hidden\n";
+    await env.finish(env.run(), text);
+    assert.equal(env.windows.length, 1);
+    const view = env.windows[0];
+    assert.ok(view.labels.join().includes("😀".repeat(240)));
+    assert.ok(!view.labels.join().includes("hidden"));
+    assert.equal(env.board.changeCount, 0);
+    const write = env.board.writeString;
+    env.board.writeString = () => false;
+    view.buttons["Copy Full Text"]();
+    assert.ok(!view.destroyed);
+    env.board.writeString = write;
+    view.buttons["Copy Full Text"]();
+    view.buttons["Copy Full Text"]();
+    assert.equal(env.board.changeCount, 1);
+    assert.equal(env.board.readString(), text);
+    assert.ok(view.destroyed);
+    await env.finish(env.run(), "1\n2\n3\n4\n5\n6\nsecret");
+    assert.ok(!env.windows[1].labels.join().includes("secret"));
+    env.windows[1].hide();
+    env.windows[1].buttons["Copy Full Text"]();
+    assert.equal(env.board.changeCount, 1);
+});
+
+test("shortcut: late completions cannot overwrite newer work, disabled actions or stop", async (t) => {
+    const env = shortcutEnv(t);
+    const first = env.run();
+    await env.finish(env.run(), "second");
+    await env.finish(first, "first");
+    assert.equal(env.board.readString(), "second");
+    const disabled = env.run();
+    const toggle = env.quickActions().find(item => item.title === "macOS Shortcuts");
+    toggle.fn();
+    await env.finish(disabled, "disabled");
+    toggle.fn();
+    const stopped = env.run();
+    env.spoon.stop();
+    await env.finish(stopped, "stopped");
+    assert.equal(env.board.changeCount, 1);
+    assert.equal(env.windows.length, 0);
+});
+
+test("shortcut: failed automatic write shows preview, not a success alert", async (t) => {
+    const env = shortcutEnv(t);
+    env.board.writeString = () => false;
+    await env.finish(env.run(), "private output");
+    assert.equal(env.windows.length, 1);
+    assert.ok(!env.notifications.join().includes("copied"));
+    env.spoon.stop();
+    assert.ok(env.windows[0].destroyed);
+});
+
+test("shortcut: permission errors, cancel, throw and rejection do not expose raw errors or retry", async (t) => {
+    const env = shortcutEnv(t);
+    const logged = t.mock.method(console, "log", noop);
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    env.run().resolve({ success: true, result: -128 });
+    await flush();
+    assert.equal(env.notifications.length, 0);
+    env.run().resolve({ success: false, raw: "private (-1743)" });
+    await flush();
+    assert.match(env.notifications[0], /Automation/);
+    env.run().reject(new Error("private"));
+    await flush();
+    assert.equal(env.calls.length, 3);
+    hs.osascript.applescript = () => { throw new Error("private"); };
+    env.run();
+    await flush();
+    assert.equal(env.notifications.length, 3);
+    assert.ok(!env.notifications.join().includes("private"));
+    assert.ok(!logged.mock.calls.some(call => call.arguments.join().includes("private")));
+    assert.equal(env.board.changeCount, 0);
+    assert.equal(env.windows.length, 0);
 });
 
 test("menu: default paste order and target are preserved", (t) => {
