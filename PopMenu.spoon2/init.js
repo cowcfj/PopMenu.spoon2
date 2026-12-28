@@ -3,7 +3,7 @@
 // Includes UI Preferences Window + Menu Bar Quick Toggles persisted via hs.userdefaults.
 // Fallback hotkey: Option + Shift + P (⌥⇧P)
 
-const { buildPreferencesHTML } = require("./prefs");
+const { createPreferencesView, preferencesLayout } = require("./prefs");
 
 const STORAGE_KEY = "popmenu.settings.v1";
 const UPDATE_CHECK_STORAGE_KEY = "popmenu.lastUpdateCheckAt";
@@ -29,37 +29,40 @@ try {
 // Master action registry (all toggleable & reorderable from the Preferences UI)
 const ACTION_DEFS = [
     // Context-aware smart actions (only shown when selection matches)
-    { id: "openlink", label: "Open Link", desc: "Auto-shows when a URL is selected and opens it in browser", labelZh: "開啟連結", descZh: "選到網址時自動顯示並以瀏覽器開啟", group: "smart", smart: true, shortcut: "O", defaultEnabled: true },
-    { id: "openmail", label: "Send Email", desc: "Auto-shows when an email address is selected", labelZh: "寄送郵件", descZh: "選到 Email 時自動顯示並開啟郵件", group: "smart", smart: true, defaultEnabled: true },
-    { id: "revealfile", label: "Reveal in Finder", desc: "Auto-shows when a local file or folder path is selected", labelZh: "在 Finder 中顯示", descZh: "選到本機檔案或資料夾路徑時自動顯示", group: "smart", smart: true, shortcut: "F", defaultEnabled: true },
+    { id: "openlink", icon: () => makeSymbolIcon("link"), label: "Open Link", desc: "Auto-shows when a URL is selected and opens it in browser", labelZh: "開啟連結", descZh: "選到網址時自動顯示並以瀏覽器開啟", group: "smart", smart: true, shortcut: "O", defaultEnabled: true },
+    { id: "openmail", icon: () => makeSymbolIcon("envelope"), label: "Send Email", desc: "Auto-shows when an email address is selected", labelZh: "寄送郵件", descZh: "選到 Email 時自動顯示並開啟郵件", group: "smart", smart: true, defaultEnabled: true },
+    { id: "revealfile", icon: () => makeSymbolIcon("folder"), label: "Reveal in Finder", desc: "Auto-shows when a local file or folder path is selected", labelZh: "在 Finder 中顯示", descZh: "選到本機檔案或資料夾路徑時自動顯示", group: "smart", smart: true, shortcut: "F", defaultEnabled: true },
 
     // Core Search & Clipboard
-    { id: "search", label: "Google Search", desc: "Search selected text on Google", labelZh: "Google 搜尋", descZh: "使用 Google 搜尋選取文字", group: "core", shortcut: "S", defaultEnabled: true },
-    { id: "copy", label: "Copy", desc: "Copy selected content to clipboard", labelZh: "複製", descZh: "複製選取內容到剪貼簿", group: "core", shortcut: "C", defaultEnabled: true },
-    { id: "cut", label: "Cut", desc: "Cut selected content", labelZh: "剪下", descZh: "剪下選取內容", group: "core", shortcut: "X", defaultEnabled: true },
-    { id: "copy_markdown", label: "Copy as Markdown", desc: "Convert selected rich text / HTML to Markdown and copy", labelZh: "複製為 Markdown", descZh: "將選取的富文字／網頁內容轉為 Markdown 並複製", group: "core", shortcut: "M", defaultEnabled: true },
-    { id: "paste", label: "Paste", desc: "Paste current clipboard content", labelZh: "貼上", descZh: "貼上目前剪貼簿內容", group: "core", shortcut: "V", defaultEnabled: true },
-    { id: "paste_plain", label: "Paste as Plain Text", desc: "Strip formatting and paste as plain text", labelZh: "純文字貼上", descZh: "清除格式並以純文字貼上", group: "core", shortcut: "P", defaultEnabled: true },
+    { id: "search", icon: () => makeSymbolIcon("magnifyingglass"), label: "Google Search", desc: "Search selected text on Google", labelZh: "Google 搜尋", descZh: "使用 Google 搜尋選取文字", group: "core", shortcut: "S", defaultEnabled: true },
+    { id: "copy", icon: () => makeSymbolIcon("doc.on.doc"), label: "Copy", desc: "Copy selected content to clipboard", labelZh: "複製", descZh: "複製選取內容到剪貼簿", group: "core", shortcut: "C", defaultEnabled: true },
+    { id: "cut", icon: () => makeSymbolIcon("scissors"), label: "Cut", desc: "Cut selected content", labelZh: "剪下", descZh: "剪下選取內容", group: "core", shortcut: "X", defaultEnabled: true },
+    { id: "copy_markdown", icon: () => makeSymbolIcon("doc.richtext"), label: "Copy as Markdown", desc: "Convert selected rich text / HTML to Markdown and copy", labelZh: "複製為 Markdown", descZh: "將選取的富文字／網頁內容轉為 Markdown 並複製", group: "core", shortcut: "M", defaultEnabled: true },
+    { id: "paste", icon: () => makeSymbolIcon("doc.on.clipboard"), label: "Paste", desc: "Paste current clipboard content", labelZh: "貼上", descZh: "貼上目前剪貼簿內容", group: "core", shortcut: "V", defaultEnabled: true },
+    { id: "paste_plain", icon: () => makeSymbolIcon("doc.plaintext"), label: "Paste as Plain Text", desc: "Strip formatting and paste as plain text", labelZh: "純文字貼上", descZh: "清除格式並以純文字貼上", group: "core", shortcut: "P", defaultEnabled: true },
 
     // Translation & Reference
-    { id: "bob", label: "Bob Translate", desc: "Translate selected text with Bob", labelZh: "Bob 翻譯", descZh: "呼叫 Bob 翻譯選取文字", group: "lookup", shortcut: "B", defaultEnabled: true },
-    { id: "easydict", label: "Easydict Translate", desc: "Translate via easydict:// URL scheme", labelZh: "Easydict 翻譯", descZh: "透過 easydict:// 查詢翻譯", group: "lookup", shortcut: "E", defaultEnabled: true },
-    { id: "dictionary", label: "Dictionary", desc: "Look up selected text in macOS Dictionary", labelZh: "字典查詢", descZh: "開啟 macOS 內建「辭典」查詢", group: "lookup", shortcut: "D", defaultEnabled: true },
-    { id: "douban", label: "Douban Search", desc: "Search selected text on Douban", labelZh: "豆瓣搜尋", descZh: "在豆瓣綜合搜尋選取文字", group: "lookup", defaultEnabled: true },
-    { id: "douban_movie", label: "Douban Movie", desc: "Search directly on Douban Movie", labelZh: "豆瓣電影搜尋", descZh: "直接搜尋豆瓣電影", group: "lookup", defaultEnabled: false },
-    { id: "douban_book", label: "Douban Book", desc: "Search directly on Douban Book", labelZh: "豆瓣讀書搜尋", descZh: "直接搜尋豆瓣讀書", group: "lookup", defaultEnabled: false },
+    { id: "bob", icon: () => makeAppIcon("com.hezongyidev.Bob", "character.bubble"), label: "Bob Translate", desc: "Translate selected text with Bob", labelZh: "Bob 翻譯", descZh: "呼叫 Bob 翻譯選取文字", group: "lookup", shortcut: "B", defaultEnabled: true },
+    { id: "easydict", icon: () => makeAppIcon("com.izual.Easydict", "character.book.closed"), label: "Easydict Translate", desc: "Translate via easydict:// URL scheme", labelZh: "Easydict 翻譯", descZh: "透過 easydict:// 查詢翻譯", group: "lookup", shortcut: "E", defaultEnabled: true },
+    { id: "dictionary", icon: () => makeSymbolIcon("book"), label: "Dictionary", desc: "Look up selected text in macOS Dictionary", labelZh: "字典查詢", descZh: "開啟 macOS 內建「辭典」查詢", group: "lookup", shortcut: "D", defaultEnabled: true },
+    { id: "douban", icon: () => makeSymbolIcon("magnifyingglass.circle"), label: "Douban Search", desc: "Search selected text on Douban", labelZh: "豆瓣搜尋", descZh: "在豆瓣綜合搜尋選取文字", group: "lookup", defaultEnabled: true },
+    { id: "douban_movie", icon: () => makeSymbolIcon("film"), label: "Douban Movie", desc: "Search directly on Douban Movie", labelZh: "豆瓣電影搜尋", descZh: "直接搜尋豆瓣電影", group: "lookup", defaultEnabled: false },
+    { id: "douban_book", icon: () => makeSymbolIcon("book.closed"), label: "Douban Book", desc: "Search directly on Douban Book", labelZh: "豆瓣讀書搜尋", descZh: "直接搜尋豆瓣讀書", group: "lookup", defaultEnabled: false },
 
     // Text Transformations & Stats
-    { id: "zh_convert", label: "Chinese Converter", desc: "Convert Simplified / Traditional Chinese (replace or copy)", labelZh: "簡繁轉換器", descZh: "簡體／繁體互轉（替換選字或複製）", group: "text", defaultEnabled: true },
-    { id: "case_convert", label: "Change Case", desc: "UPPERCASE / lowercase / Capitalize Words", labelZh: "大小寫轉換", descZh: "大寫 / 小寫 / 首字母大寫", group: "text", defaultEnabled: true },
-    { id: "word_count", label: "Word Count", desc: "Show CJK characters, words, and character counts", labelZh: "字數統計", descZh: "即時顯示中文字數、英文詞數與字元數", group: "text", defaultEnabled: true },
-    { id: "shortcuts", label: "macOS Shortcuts", desc: "Auto-scan Shortcuts accepting input (shown in a submenu)", labelZh: "macOS 捷徑", descZh: "自動掃描支援輸入的系統捷徑（啟用後收進子選單）", group: "text", defaultEnabled: true },
+    { id: "zh_convert", icon: () => makeSymbolIcon("arrow.left.arrow.right"), label: "Chinese Converter", desc: "Convert Simplified / Traditional Chinese (replace or copy)", labelZh: "簡繁轉換器", descZh: "簡體／繁體互轉（替換選字或複製）", group: "text", defaultEnabled: true },
+    { id: "case_convert", icon: () => makeSymbolIcon("textformat"), label: "Change Case", desc: "UPPERCASE / lowercase / Capitalize Words", labelZh: "大小寫轉換", descZh: "大寫 / 小寫 / 首字母大寫", group: "text", defaultEnabled: true },
+    { id: "word_count", icon: () => makeSymbolIcon("number"), label: "Word Count", desc: "Show CJK characters, words, and character counts", labelZh: "字數統計", descZh: "即時顯示中文字數、英文詞數與字元數", group: "text", defaultEnabled: true },
+    { id: "shortcuts", icon: () => makeSymbolIcon("square.stack.3d.up"), label: "macOS Shortcuts", desc: "Auto-scan Shortcuts accepting input (shown in a submenu)", labelZh: "macOS 捷徑", descZh: "自動掃描支援輸入的系統捷徑（啟用後收進子選單）", group: "text", defaultEnabled: true },
 ];
 
 const ACTION_DEF_MAP = {};
 ACTION_DEFS.forEach((d) => {
     ACTION_DEF_MAP[d.id] = d;
 });
+
+const DENSITIES = ["auto", "standard", "compact"];
+const BADGE_ICONS = ["menu", "sparkle", "bolt"];
 
 function createDefaultSettings() {
     const actionEnabled = {};
@@ -77,7 +80,8 @@ function createDefaultSettings() {
         badgeIcon: "menu",        // "menu" | "sparkle" | "bolt"
         showMenuBarIcon: true,    // Whether to show PopMenu icon in the macOS menu bar
         language: "en",           // "en" | "zh-Hant"
-        uiFontSize: 14,           // Preferences window base font size (12-18 px)
+        uiFontSize: 14,           // Preferences window base font size (12-18 pt)
+        uiDensity: "auto",
         zhConverterEngine: "auto", // "auto" | "opencc" | "macos"
         updateCheckMode: "manual", // "manual" | "auto" (auto only notifies, never overwrites)
         dragThresholdPx: 4,
@@ -132,10 +136,11 @@ function mergeSettings(saved) {
     merged.uiFontSize = Number.isFinite(uiFontSize)
         ? Math.min(18, Math.max(12, uiFontSize))
         : defaults.uiFontSize;
-    if (!["blue", "amber", "noir"].includes(merged.badgeTheme)) {
+    if (!DENSITIES.includes(merged.uiDensity)) merged.uiDensity = defaults.uiDensity;
+    if (typeof merged.badgeTheme !== "string" || !Object.prototype.hasOwnProperty.call(BADGE_THEMES, merged.badgeTheme)) {
         merged.badgeTheme = defaults.badgeTheme;
     }
-    if (!["menu", "sparkle", "bolt"].includes(merged.badgeIcon)) {
+    if (!BADGE_ICONS.includes(merged.badgeIcon)) {
         merged.badgeIcon = defaults.badgeIcon;
     }
     const hoverDelay = Number(merged.hoverOpenDelay);
@@ -303,7 +308,7 @@ const state = {
     popupMenuBar: null,
     statusMenuBar: null,
     prefsWindow: null,
-    prefsWebView: null,
+    prefsView: null,
     eventTap: null,
     hotkey: null,
     appListener: null,
@@ -331,6 +336,10 @@ function t(en, zh) {
 function actionLabel(def) {
     if (!def) return "";
     return getLang() === "zh-Hant" ? (def.labelZh || def.label) : def.label;
+}
+
+function actionIcon(id) {
+    return ACTION_DEF_MAP[id]?.icon();
 }
 
 function makeSymbolIcon(symbolName, maxSize = 15) {
@@ -1177,7 +1186,7 @@ function buildSingleActionMenuItem(id, ctx) {
                     `Open Link: ${truncateLabel(detectedURL.replace(/^https?:\/\//i, ""), 26)}`,
                     `開啟連結：${truncateLabel(detectedURL.replace(/^https?:\/\//i, ""), 26)}`
                 ),
-                icon: makeSymbolIcon("link"),
+                icon: actionIcon(id),
                 shortcut: "O",
                 fn: () => hs.urlevent.openURL(detectedURL),
             };
@@ -1189,7 +1198,7 @@ function buildSingleActionMenuItem(id, ctx) {
                     `Send Email: ${truncateLabel(detectedEmail, 26)}`,
                     `寄送郵件：${truncateLabel(detectedEmail, 26)}`
                 ),
-                icon: makeSymbolIcon("envelope"),
+                icon: actionIcon(id),
                 fn: () => hs.urlevent.openURL("mailto:" + detectedEmail),
             };
 
@@ -1200,7 +1209,7 @@ function buildSingleActionMenuItem(id, ctx) {
                     `Reveal in Finder: ${truncateLabel(detectedPath, 24)}`,
                     `在 Finder 中顯示：${truncateLabel(detectedPath, 24)}`
                 ),
-                icon: makeSymbolIcon("folder"),
+                icon: actionIcon(id),
                 shortcut: "F",
                 fn: () => revealInFinder(detectedPath),
             };
@@ -1211,7 +1220,7 @@ function buildSingleActionMenuItem(id, ctx) {
                     `Search: ${truncateLabel(text, 22)}`,
                     `搜尋：${truncateLabel(text, 22)}`
                 ),
-                icon: makeSymbolIcon("magnifyingglass"),
+                icon: actionIcon(id),
                 shortcut: "S",
                 fn: () =>
                     hs.urlevent.openURL(
@@ -1223,7 +1232,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "copy":
             return {
                 title: t("Copy", "複製"),
-                icon: makeSymbolIcon("doc.on.doc"),
+                icon: actionIcon(id),
                 shortcut: "C",
                 fn: () => {
                     hs.pasteboard.writeString(text);
@@ -1234,7 +1243,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "cut":
             return {
                 title: t("Cut", "剪下"),
-                icon: makeSymbolIcon("scissors"),
+                icon: actionIcon(id),
                 shortcut: "X",
                 fn: () => sendKeyToApp(["cmd"], "x", targetApp, 0.04),
             };
@@ -1242,7 +1251,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "copy_markdown":
             return {
                 title: t("Copy as Markdown", "複製為 Markdown"),
-                icon: makeSymbolIcon("doc.richtext"),
+                icon: actionIcon(id),
                 shortcut: "M",
                 fn: () => copyAsMarkdownAction(session),
             };
@@ -1250,7 +1259,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "paste":
             return {
                 title: t("Paste", "貼上"),
-                icon: makeSymbolIcon("doc.on.clipboard"),
+                icon: actionIcon(id),
                 shortcut: "V",
                 fn: () => sendKeyToApp(["cmd"], "v", targetApp, 0.04),
             };
@@ -1258,7 +1267,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "paste_plain":
             return {
                 title: t("Paste as Plain Text", "純文字貼上"),
-                icon: makeSymbolIcon("doc.plaintext"),
+                icon: actionIcon(id),
                 shortcut: "P",
                 fn: () => pastePlainTextAction(targetApp),
             };
@@ -1266,7 +1275,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "bob":
             return {
                 title: t("Bob Translate", "Bob 翻譯"),
-                icon: makeAppIcon("com.hezongyidev.Bob", "character.bubble"),
+                icon: actionIcon(id),
                 shortcut: "B",
                 fn: () => translateWithBob(text),
             };
@@ -1274,7 +1283,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "easydict":
             return {
                 title: t("Easydict Translate", "Easydict 翻譯"),
-                icon: makeAppIcon("com.izual.Easydict", "character.book.closed"),
+                icon: actionIcon(id),
                 shortcut: "E",
                 fn: () => translateWithEasydict(text),
             };
@@ -1282,7 +1291,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "dictionary":
             return {
                 title: t("Dictionary", "字典查詢"),
-                icon: makeSymbolIcon("book"),
+                icon: actionIcon(id),
                 shortcut: "D",
                 fn: () => lookupInDictionary(text),
             };
@@ -1290,7 +1299,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "douban":
             return {
                 title: t("Douban Search", "豆瓣搜尋"),
-                icon: makeSymbolIcon("magnifyingglass.circle"),
+                icon: actionIcon(id),
                 fn: () =>
                     hs.urlevent.openURL(
                         "https://www.douban.com/search?q=" + encodeQuery(text.trim())
@@ -1300,7 +1309,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "douban_movie":
             return {
                 title: t("Douban Movie", "豆瓣電影搜尋"),
-                icon: makeSymbolIcon("film"),
+                icon: actionIcon(id),
                 fn: () =>
                     hs.urlevent.openURL(
                         "https://search.douban.com/movie/subject_search?search_text=" +
@@ -1311,7 +1320,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "douban_book":
             return {
                 title: t("Douban Book", "豆瓣讀書搜尋"),
-                icon: makeSymbolIcon("book.closed"),
+                icon: actionIcon(id),
                 fn: () =>
                     hs.urlevent.openURL(
                         "https://search.douban.com/book/subject_search?search_text=" +
@@ -1322,7 +1331,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "zh_convert":
             return {
                 title: t("Chinese Converter", "簡繁轉換器"),
-                icon: makeSymbolIcon("arrow.left.arrow.right"),
+                icon: actionIcon(id),
                 menu: [
                     {
                         title: t("To Traditional (Replace)", "轉為繁體（替換選字）"),
@@ -1369,7 +1378,7 @@ function buildSingleActionMenuItem(id, ctx) {
         case "case_convert":
             return {
                 title: t("Change Case", "大小寫轉換"),
-                icon: makeSymbolIcon("textformat"),
+                icon: actionIcon(id),
                 menu: [
                     {
                         title: t("UPPERCASE", "大寫 (UPPERCASE)"),
@@ -1393,7 +1402,7 @@ function buildSingleActionMenuItem(id, ctx) {
                     `Word Count: ${stats.totalWords} words (${stats.charsAll} chars)`,
                     `字數統計：${stats.totalWords} 字（${stats.charsAll} 字元）`
                 ),
-                icon: makeSymbolIcon("number"),
+                icon: actionIcon(id),
                 fn: () => {
                     const detail = t(
                         `Words: ${stats.totalWords} (CJK ${stats.cjkCount} / Latin ${stats.latinCount})\nChars: ${stats.charsAll} (no spaces ${stats.charsNoSpace})\nLines: ${stats.lines}`,
@@ -1412,7 +1421,7 @@ function buildSingleActionMenuItem(id, ctx) {
             if (enabled.length === 0) return null;
             return {
                 title: t("macOS Shortcuts", "macOS 捷徑"),
-                icon: makeSymbolIcon("square.stack.3d.up"),
+                icon: actionIcon(id),
                 menu: enabled.map((sc) => ({
                     title: sc.name,
                     fn: () => runMacShortcut(sc, text),
@@ -1711,23 +1720,23 @@ function hideBadge() {
 }
 
 // ---------------------------------------------------------------------------
-// Preferences UI Window (hs.ui.window + UIWebView)
+// Native Preferences window (hs.ui.window)
 // ---------------------------------------------------------------------------
 
-function closePreferencesWindow() {
-    if (state.prefsWebView) {
+function closePreferencesWindow(destroy = false) {
+    if (!state.prefsWindow) return;
+    if (!destroy) {
         try {
-            state.prefsWebView.removeMessageHandler("popmenu");
+            state.prefsWindow.hide();
         } catch (_) {}
-        state.prefsWebView = null;
+        return;
     }
-    if (state.prefsWindow) {
-        const w = state.prefsWindow;
-        state.prefsWindow = null;
-        try {
-            w.destroy();
-        } catch (_) {}
-    }
+    const window = state.prefsWindow;
+    state.prefsWindow = null;
+    state.prefsView = null;
+    try {
+        window.destroy();
+    } catch (_) {}
 }
 
 function writeTextFileUTF8(filePath, content) {
@@ -1912,85 +1921,105 @@ function updatePrefsWindowTitle() {
     } catch (_) {}
 }
 
-function handlePrefsMessage(body) {
-    if (!body || typeof body !== "object") return { settings: state.settings };
-    const { type, payload } = body;
+const PREFERENCE_KEYS = new Set([
+    "enabled",
+    "useClipboardFallback",
+    "hoverOpenDelay",
+    "badgeAutoHideSeconds",
+    "badgeTheme",
+    "badgeIcon",
+    "showMenuBarIcon",
+    "language",
+    "uiFontSize",
+    "uiDensity",
+    "zhConverterEngine",
+    "updateCheckMode",
+    "autoBadgeExcludedApps",
+]);
 
-    if (type === "toggleAction" && payload && ACTION_DEF_MAP[payload.id]) {
-        state.settings.actionEnabled[payload.id] = !!payload.enabled;
-        saveSettings();
-    } else if (type === "moveAction" && payload && ACTION_DEF_MAP[payload.id]) {
-        const order = [...state.settings.actionOrder];
-        const idx = order.indexOf(payload.id);
-        const target = idx + (payload.delta || 0);
-        if (idx >= 0 && target >= 0 && target < order.length) {
-            const [item] = order.splice(idx, 1);
+function createPreferencesController(deps) {
+    const currentState = deps.state;
+    const actionDefs = deps.actionDefs;
+    const persist = deps.saveSettings;
+    const makeDefaults = deps.defaults;
+
+    function save() {
+        persist();
+        return currentState.settings;
+    }
+
+    function setPreference(key, value) {
+        if (!PREFERENCE_KEYS.has(key)) return currentState.settings;
+        if (key === "uiDensity" && !DENSITIES.includes(value)) return currentState.settings;
+        if (key === "badgeTheme" && (typeof value !== "string" || !Object.prototype.hasOwnProperty.call(BADGE_THEMES, value))) return currentState.settings;
+        if (key === "badgeIcon" && !BADGE_ICONS.includes(value)) return currentState.settings;
+        if (key === "language" && !["en", "zh-Hant"].includes(value)) return currentState.settings;
+        if (key === "autoBadgeExcludedApps") {
+            if (!Array.isArray(value)) return currentState.settings;
+            value = normalizeAutoBadgeExcludedApps(value);
+        }
+        if (key === "uiFontSize") {
+            const n = Math.round(Number(value));
+            if (!Number.isFinite(n)) return currentState.settings;
+            value = Math.min(18, Math.max(12, n));
+        }
+        if (key === "zhConverterEngine" && !["auto", "opencc", "macos"].includes(value)) {
+            return currentState.settings;
+        }
+        if (key === "updateCheckMode" && !["manual", "auto"].includes(value)) {
+            return currentState.settings;
+        }
+
+        currentState.settings[key] = value;
+        if (key === "enabled" && !value) deps.hideBadge();
+        if (key === "badgeTheme" || key === "badgeIcon") deps.rebuildBadgeAppearance(false);
+        if (key === "language") deps.updateWindowTitle();
+        save();
+        deps.refreshStatusBar();
+        return currentState.settings;
+    }
+
+    function setActionEnabled(id, enabled) {
+        if (!actionDefs.some((definition) => definition.id === id)) return currentState.settings;
+        currentState.settings.actionEnabled[id] = !!enabled;
+        return save();
+    }
+
+    function moveAction(id, delta) {
+        if (!actionDefs.some((definition) => definition.id === id)) return currentState.settings;
+        const order = [...currentState.settings.actionOrder];
+        const index = order.indexOf(id);
+        const target = index + Number(delta || 0);
+        if (index >= 0 && target >= 0 && target < order.length && target !== index) {
+            const [item] = order.splice(index, 1);
             order.splice(target, 0, item);
-            state.settings.actionOrder = order;
-            saveSettings();
+            currentState.settings.actionOrder = order;
+            save();
         }
-    } else if (type === "updateSetting" && payload && payload.key) {
-        const allowedKeys = new Set([
-            "enabled",
-            "useClipboardFallback",
-            "hoverOpenDelay",
-            "badgeAutoHideSeconds",
-            "badgeTheme",
-            "badgeIcon",
-            "showMenuBarIcon",
-            "language",
-            "uiFontSize",
-            "zhConverterEngine",
-            "updateCheckMode",
-            "autoBadgeExcludedApps",
-        ]);
-        if (allowedKeys.has(payload.key)) {
-            if (payload.key === "language" && !["en", "zh-Hant"].includes(payload.value)) {
-                return { settings: state.settings };
-            }
-            if (payload.key === "autoBadgeExcludedApps") {
-                if (!Array.isArray(payload.value)) return { settings: state.settings };
-                payload.value = normalizeAutoBadgeExcludedApps(payload.value);
-            }
-            if (payload.key === "uiFontSize") {
-                const n = Math.round(Number(payload.value));
-                if (!Number.isFinite(n)) {
-                    return { settings: state.settings };
-                }
-                payload.value = Math.min(18, Math.max(12, n));
-            }
-            if (
-                payload.key === "zhConverterEngine" &&
-                !["auto", "opencc", "macos"].includes(payload.value)
-            ) {
-                return { settings: state.settings };
-            }
-            if (
-                payload.key === "updateCheckMode" &&
-                !["manual", "auto"].includes(payload.value)
-            ) {
-                return { settings: state.settings };
-            }
-            state.settings[payload.key] = payload.value;
-            if (payload.key === "enabled" && !payload.value) {
-                hideBadge();
-            }
-            if (payload.key === "badgeTheme" || payload.key === "badgeIcon") {
-                rebuildBadgeAppearance(false);
-            }
-            if (payload.key === "language") {
-                updatePrefsWindowTitle();
-            }
-            saveSettings();
-            refreshStatusBar();
-        }
-    } else if (type === "listRunningApps") {
+        return currentState.settings;
+    }
+
+    function enableAllActions() {
+        actionDefs.forEach((definition) => { currentState.settings.actionEnabled[definition.id] = true; });
+        return save();
+    }
+
+    function resetPreferences() {
+        currentState.settings = makeDefaults();
+        save();
+        deps.rebuildBadgeAppearance(false);
+        deps.refreshStatusBar();
+        deps.updateWindowTitle();
+        return currentState.settings;
+    }
+
+    function listRunningApps() {
         let runningApps;
         try {
-            runningApps = hs.application.runningApplications();
+            runningApps = deps.runningApplications();
         } catch (err) {
-            console.log("[PopMenu] Failed to list running applications: " + err);
-            return { ok: false, error: t("Unable to list running apps", "無法列出執行中的 App"), apps: [] };
+            deps.log("[PopMenu] Failed to list running applications: " + err);
+            return { ok: false, error: deps.unableToListAppsMessage(), apps: [] };
         }
         const seen = new Set();
         const apps = (Array.isArray(runningApps) ? runningApps : [])
@@ -2005,99 +2034,126 @@ function handlePrefsMessage(body) {
             .filter(Boolean)
             .sort((a, b) => a.name.localeCompare(b.name));
         return { ok: true, apps };
-    } else if (type === "loadRunningAppIcon" && payload && typeof payload.bundleID === "string") {
-        let iconDataURL = "";
-        try {
-            const icon = HSImage.fromAppBundle(payload.bundleID.trim());
-            const dataURL = icon && icon.toDataURL("png");
-            if (typeof dataURL === "string") iconDataURL = dataURL;
-        } catch (_) {}
-        return { ok: true, iconDataURL };
-    } else if (type === "enableAll") {
-        ACTION_DEFS.forEach((d) => {
-            state.settings.actionEnabled[d.id] = true;
-        });
-        saveSettings();
-    } else if (type === "resetDefaults") {
-        state.settings = createDefaultSettings();
-        saveSettings();
-        rebuildBadgeAppearance(false);
-        refreshStatusBar();
-        updatePrefsWindowTitle();
-    } else if (type === "exportSettings") {
-        return exportSettingsToFile();
-    } else if (type === "importSettings") {
-        return importSettingsFromFile();
-    } else if (type === "previewBadge") {
-        showBadgeNearCursor(
-            { text: t("Sample preview text", "範例預覽文字"), html: null, targetApp: hs.application.frontmost(), pos: hs.mouse.absolutePosition() },
-            3.5
-        );
-    } else if (type === "checkUpdateNow") {
-        checkForUpdates();
-    } else if (type === "scanShortcuts") {
-        return scanInputShortcuts();
-    } else if (type === "toggleShortcut" && payload && typeof payload.id === "string") {
-        const id = payload.id.trim();
-        const name = typeof payload.name === "string" ? payload.name.trim() : id;
-        const list = Array.isArray(state.settings.enabledShortcuts)
-            ? [...state.settings.enabledShortcuts]
-            : [];
-        const idx = list.findIndex((item) => item.id === id);
-        if (payload.enabled) {
-            if (idx === -1 && id) list.push({ id, name });
-            else if (idx >= 0) list[idx] = { id, name };
-        } else if (idx >= 0) {
-            list.splice(idx, 1);
-        }
-        state.settings.enabledShortcuts = list;
-        saveSettings();
     }
 
-    return { settings: state.settings };
+    function loadRunningAppIcon(bundleID) {
+        try {
+            return deps.appIcon(bundleID.trim()) || undefined;
+        } catch (_) {
+            return undefined;
+        }
+    }
+
+    function toggleShortcut(id, name, enabled) {
+        id = typeof id === "string" ? id.trim() : "";
+        name = typeof name === "string" ? name.trim() : id;
+        const list = Array.isArray(currentState.settings.enabledShortcuts)
+            ? [...currentState.settings.enabledShortcuts]
+            : [];
+        const index = list.findIndex((item) => item.id === id);
+        if (enabled) {
+            if (index === -1 && id) list.push({ id, name });
+            else if (index >= 0) list[index] = { id, name };
+        } else if (index >= 0) {
+            list.splice(index, 1);
+        }
+        currentState.settings.enabledShortcuts = list;
+        return save();
+    }
+
+    return {
+        getPreferencesSnapshot: () => ({
+            settings: currentState.settings,
+            actionDefs,
+            openccPath: deps.openccPath(),
+            currentVersion: deps.currentVersion,
+        }),
+        setPreference,
+        setActionEnabled,
+        moveAction,
+        enableAllActions,
+        resetPreferences,
+        listRunningApps,
+        loadRunningAppIcon,
+        toggleShortcut,
+    };
+}
+
+function createLivePreferencesController() {
+    return createPreferencesController({
+        state,
+        actionDefs: ACTION_DEFS,
+        saveSettings,
+        defaults: createDefaultSettings,
+        hideBadge,
+        rebuildBadgeAppearance,
+        refreshStatusBar,
+        updateWindowTitle: updatePrefsWindowTitle,
+        runningApplications: () => hs.application.runningApplications(),
+        appIcon: (bundleID) => HSImage.fromAppBundle(bundleID),
+        log: (message) => console.log(message),
+        unableToListAppsMessage: () => t("Unable to list running apps", "無法列出執行中的 App"),
+        openccPath: findOpenCC,
+        currentVersion: SPOON_META.version || "",
+    });
+}
+
+function preferencesScreen(frame) {
+    if (frame && hs.screen.all) {
+        const x = frame.x + frame.w / 2;
+        const y = frame.y + frame.h / 2;
+        const screen = hs.screen.all().find(({ frame: f }) => x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h);
+        if (screen) return screen.frame;
+    }
+    return (hs.screen.main() || hs.screen.primary())?.frame || { x: 0, y: 0, w: 1440, h: 900 };
+}
+
+// Fonts and stack dimensions are fixed at build time. Keep the old window until
+// its replacement is ready, and ignore delayed completions from retired views.
+function buildPreferencesWindow(layout, navigation) {
+    const old = state.prefsWindow;
+    const win = hs.ui.window(layout.frame)
+        .titled(true).windowTitle(t("PopMenu Preferences", "PopMenu 偏好設定"))
+        .closable(true).miniaturizable(true).allowResize(true).allowKeyboardFocus(true).level("floating");
+    let view;
+    try {
+        view = createPreferencesView(win, createLivePreferencesController(), {
+            previewBadge: () => showBadgeNearCursor(
+                { text: t("Sample preview text", "範例預覽文字"), html: null, targetApp: hs.application.frontmost(), pos: hs.mouse.absolutePosition() },
+                3.5
+            ),
+            scanShortcuts: scanInputShortcuts,
+            exportSettings: exportSettingsToFile,
+            importSettings: importSettingsFromFile,
+            checkUpdateNow: checkForUpdates,
+            relayout: (page) => {
+                if (state.prefsWindow !== win) return;
+                const position = win.getFrame();
+                buildPreferencesWindow(preferencesLayout(preferencesScreen(position), ACTION_DEFS.length, state.settings, position, page.tab), page);
+                state.prefsWindow.show();
+            },
+        }, layout, navigation);
+    } catch (error) {
+        win.destroy();
+        throw error;
+    }
+    state.prefsWindow = win;
+    state.prefsView = view;
+    old?.destroy();
 }
 
 function openPreferencesWindow() {
-    closePreferencesWindow();
+    const position = state.prefsWindow?.getFrame();
+    const layout = preferencesLayout(preferencesScreen(position), ACTION_DEFS.length, state.settings, position);
+    if (state.prefsView?.layoutKey !== layout.key) {
+        buildPreferencesWindow(layout);
+    } else {
+        state.prefsView.resetTransient();
+        if (position.x !== layout.frame.x || position.y !== layout.frame.y) state.prefsWindow.setFrame(layout.frame);
+    }
+    updatePrefsWindowTitle();
+    state.prefsWindow.show();
 
-    const screen = hs.screen.main() || hs.screen.primary();
-    const sf = screen ? screen.frame : { x: 0, y: 0, w: 1440, h: 900 };
-    const w = 470;
-    const h = 580;
-    const x = Math.round(sf.x + (sf.w - w) / 2);
-    const y = Math.round(sf.y + (sf.h - h) / 2);
-
-    const html = buildPreferencesHTML({
-        actionDefs: ACTION_DEFS,
-        settings: state.settings,
-        openccPath: findOpenCC(),
-        currentVersion: SPOON_META.version || "",
-    });
-
-    const wv = hs.ui
-        .webview()
-        .onMessage("popmenu", (body) => handlePrefsMessage(body))
-        .loadHTML(html);
-
-    const win = hs.ui
-        .window({ x, y, w, h })
-        .titled(true)
-        .windowTitle(t("PopMenu Preferences", "PopMenu 偏好設定"))
-        .closable(true)
-        .miniaturizable(true)
-        .allowResize(true)
-        .allowKeyboardFocus(true)
-        .level("floating")
-        .webview(wv)
-        .onHide(() => {
-            closePreferencesWindow();
-        })
-        .show();
-
-    state.prefsWebView = wv;
-    state.prefsWindow = win;
-
-    // Bring Hammerspoon 2 forward so search box and controls can be clicked/typed immediately
     try {
         const hsApp = hs.application.matchingBundleID("net.tenshu.Hammerspoon-2");
         if (hsApp) hsApp.activate();
@@ -2560,7 +2616,7 @@ function shutdown() {
 
 function stop() {
     hideBadge();
-    closePreferencesWindow();
+    closePreferencesWindow(true);
     stopTimer("captureTimer");
     stopTimer("fallbackPollTimer");
     stopTimer("updateCheckTimer");
@@ -2631,3 +2687,6 @@ const spoon = {
 };
 
 module.exports = spoon;
+if (typeof process !== "undefined" && process.env.NODE_TEST_CONTEXT) {
+    module.exports.__test = { createPreferencesController };
+}
