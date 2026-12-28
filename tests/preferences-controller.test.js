@@ -13,6 +13,8 @@ function makeController(initial = {}, overrides = {}) {
             updateCheckMode: "manual",
             actionOrder: ["copy", "paste", "cut"],
             actionEnabled: { copy: true, paste: true, cut: true },
+            customSearches: [],
+            pinnedActionIds: [],
             enabledShortcuts: [],
             autoBadgeExcludedApps: [],
             ...initial,
@@ -21,7 +23,7 @@ function makeController(initial = {}, overrides = {}) {
     let saves = 0;
     const controller = __test.createPreferencesController({
         state,
-        actionDefs: [{ id: "copy" }, { id: "paste" }, { id: "cut" }],
+        actionDefs: [{ id: "copy", label: "Copy", labelZh: "複製" }, { id: "paste" }, { id: "cut" }],
         saveSettings: () => { saves += 1; },
         defaults: () => ({
             enabled: true,
@@ -31,6 +33,8 @@ function makeController(initial = {}, overrides = {}) {
             updateCheckMode: "manual",
             actionOrder: ["copy", "paste", "cut"],
             actionEnabled: { copy: true, paste: true, cut: true },
+            customSearches: [],
+            pinnedActionIds: [],
             enabledShortcuts: [],
             autoBadgeExcludedApps: [],
         }),
@@ -48,6 +52,80 @@ function makeController(initial = {}, overrides = {}) {
     });
     return { controller, state, saves: () => saves };
 }
+
+const urlTemplate = "https://example.org?q={text}";
+
+test("custom search: rename preserves identity; deletion removes every reference", () => {
+    const { controller: c, state, saves } = makeController();
+    assert.equal(typeof c.saveCustomSearch, "function");
+    const created = c.saveCustomSearch({ name: " Docs ", urlTemplate });
+    assert.deepEqual(created, { ok: true, id: "custom:1" });
+    const { id } = created;
+    assert.equal(saves(), 1);
+    assert.equal(c.getPreferencesSnapshot().actionDefs.at(-1).label, "Docs");
+    assert.equal(state.settings.actionEnabled[id], true);
+    c.setActionEnabled(id, false);
+    c.moveAction(id, -1);
+    c.setActionPinned(id, true);
+    const edited = c.saveCustomSearch({ id, name: "Help", urlTemplate: "https://help.example.org/{text}" });
+    assert.deepEqual(edited, created);
+    assert.equal(saves(), 5);
+    assert.equal(c.getPreferencesSnapshot().actionDefs.at(-1).desc, "help.example.org");
+    assert.equal(state.settings.actionEnabled[id], false);
+    assert.deepEqual(state.settings.actionOrder, ["copy", "paste", id, "cut"]);
+    assert.deepEqual(state.settings.pinnedActionIds, [id]);
+    c.enableAllActions();
+    assert.equal(state.settings.actionEnabled[id], true);
+    assert.deepEqual(c.removeCustomSearch(id), created);
+    assert.equal(c.getPreferencesSnapshot().actionDefs.length, 3);
+    assert.equal(Object.hasOwn(state.settings.actionEnabled, id), false);
+    assert.deepEqual(state.settings.actionOrder, ["copy", "paste", "cut"]);
+    assert.deepEqual(state.settings.pinnedActionIds, []);
+    assert.equal(c.saveCustomSearch({ id, name: "Stale", urlTemplate }).ok, false);
+    assert.equal(c.removeCustomSearch(id).ok, false);
+    assert.equal(saves(), 7);
+});
+
+test("custom search: reject malformed edits, duplicate names and no-op writes", () => {
+    const { controller: c, state, saves } = makeController();
+    assert.equal(typeof c.saveCustomSearch, "function");
+    const draft = { name: "😀".repeat(40), urlTemplate };
+    const { id } = c.saveCustomSearch(draft);
+    assert.equal(id, "custom:1");
+    for (const change of [{ id: "copy" }, { id: null }, { name: "copy" }, { name: "複製" }, { name: "" }, { name: draft.name + "!" },
+        { name: draft.name }, { name: "Bad", urlTemplate: "javascript:{text}" }, { id, urlTemplate: "https://example.org/" }]) {
+        assert.equal(c.saveCustomSearch({ ...draft, ...change }).ok, false);
+    }
+    c.saveCustomSearch({ ...draft, id });
+    c.setPreference("customSearches", []);
+    c.setPreference("pinnedActionIds", [id]);
+    assert.deepEqual(state.settings.customSearches, [{ id, ...draft }]);
+    assert.deepEqual(state.settings.pinnedActionIds, []);
+    assert.equal(saves(), 1);
+});
+
+test("pins: bounded ordered membership independent of normal order", () => {
+    const { controller: c, state, saves } = makeController();
+    assert.equal(typeof c.setActionPinned, "function");
+    for (let i = 1; i <= 4; i++) c.saveCustomSearch({ name: `Site ${i}`, urlTemplate });
+    const order = [...state.settings.actionOrder];
+    for (const id of order.slice(0, 6)) assert.deepEqual(c.setActionPinned(id, true), { ok: true, id });
+    assert.equal(saves(), 10);
+    assert.deepEqual(c.setActionPinned(order[6], true), { ok: false, error: "limit" });
+    for (const args of [["copy", true], ["none", true], [order[6], false], ["copy", 0]]) c.setActionPinned(...args);
+    for (const args of [["copy", -1], [order[5], 1], ["none", 1], ["copy", 2], ["copy", "1"]]) c.movePinnedAction(...args);
+    assert.equal(saves(), 10);
+    assert.deepEqual(c.movePinnedAction("paste", -1), { ok: true, id: "paste" });
+    c.setActionPinned("copy", false);
+    c.setActionPinned(order[6], true);
+    assert.equal(saves(), 13);
+    assert.deepEqual(state.settings.pinnedActionIds, ["paste", "cut", ...order.slice(3)]);
+    assert.deepEqual(state.settings.actionOrder, order);
+    c.resetPreferences();
+    assert.deepEqual(state.settings.pinnedActionIds, []);
+    assert.deepEqual(state.settings.customSearches, []);
+    assert.equal(c.getPreferencesSnapshot().actionDefs.length, 3);
+});
 
 test("preferences controller validates supported settings and saves accepted values", () => {
     const { controller, state, saves } = makeController();

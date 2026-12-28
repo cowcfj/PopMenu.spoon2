@@ -61,6 +61,76 @@ ACTION_DEFS.forEach((d) => {
     ACTION_DEF_MAP[d.id] = d;
 });
 
+const MAX_PINS = 6;
+
+// Hammerspoon's JS runtime need not provide the browser URL API. Accept a fixed DNS authority only.
+function validateSearchTemplate(template) {
+    const invalid = { ok: false, error: "template" };
+    if (typeof template !== "string" || /[\s\x00-\x1f\x7f-\x9f\\#<>"`]|%(?![\da-f]{2})/i.test(template)) return invalid;
+    const match = /^https:\/\/([a-z0-9.-]+)(?::(\d+))?([/?].*)$/i.exec(template);
+    if (!match) return invalid;
+    const [, host, port, tail] = match;
+    const labels = host.split(".");
+    if (host.length > 253 || labels.length < 2 || !/^[a-z]/i.test(labels[labels.length - 1]) ||
+        labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
+        (port && (+port < 1 || +port > 65535))) return invalid;
+    const token = tail.indexOf("{text}");
+    if (token < 0 || /[{}]/.test(tail.replace("{text}", ""))) return { ok: false, error: "placeholder" };
+    const query = tail.indexOf("?");
+    if (query >= 0 && token > query) {
+        const start = Math.max(query, tail.lastIndexOf("&", token)) + 1;
+        if (tail.slice(start, token).indexOf("=") <= 0) return { ok: false, error: "placeholder" };
+    }
+    return { ok: true, host };
+}
+
+function buildSearchURL(template, text) {
+    if (!validateSearchTemplate(template).ok || typeof text !== "string" || !text.trim()) return null;
+    try {
+        const url = template.replace("{text}", encodeURIComponent(text.trim()));
+        // Browsers normalize these segments (including percent-encoded dots) away.
+        if (/\/(?:\.|%2e){1,2}(?:\/|$)/i.test(url.split("?", 1)[0])) return null;
+        return url;
+    } catch (_) {
+        return null;
+    }
+}
+
+function searchNameError(name, names) {
+    if (!name || name === "-" || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(name) || [...name].length > 40) return "name";
+    return names.has(name.toLowerCase()) ? "duplicate" : null;
+}
+
+function builtInNames(builtIns) {
+    return new Set(builtIns.flatMap(d => [d.label, d.labelZh]).filter(Boolean).map(label => label.toLowerCase()));
+}
+
+function normalizeCustomSearches(value, builtIns = ACTION_DEFS) {
+    const items = [], invalidIndexes = [];
+    const ids = new Set(builtIns.map(d => d.id));
+    const names = builtInNames(builtIns);
+    if (Array.isArray(value)) value.forEach((item, index) => {
+        const id = item?.id;
+        const name = typeof item?.name === "string" ? item.name.trim() : "";
+        if (typeof id !== "string" || !/^custom:[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id.slice(7))) ||
+            ids.has(id) || searchNameError(name, names) || !validateSearchTemplate(item.urlTemplate).ok) {
+            invalidIndexes.push(index);
+            return;
+        }
+        ids.add(id);
+        names.add(name.toLowerCase());
+        items.push({ id, name, urlTemplate: item.urlTemplate });
+    });
+    return { items, invalidIndexes };
+}
+
+function getActionDefs(settings, builtIns = ACTION_DEFS) {
+    return builtIns.concat((settings.customSearches || []).map(({ id, name, urlTemplate }) => ({
+        id, label: name, desc: validateSearchTemplate(urlTemplate).host, group: "custom", urlTemplate,
+        icon: () => makeSymbolIcon("magnifyingglass"), defaultEnabled: true,
+    })));
+}
+
 const DENSITIES = ["auto", "standard", "compact"];
 const BADGE_ICONS = ["menu", "sparkle", "bolt"];
 
@@ -96,6 +166,8 @@ function createDefaultSettings() {
         ],
         actionOrder,
         actionEnabled,
+        customSearches: [],
+        pinnedActionIds: [],
         enabledShortcuts: [], // [{ id, name }] selected by user in Preferences
     };
 }
@@ -153,8 +225,9 @@ function mergeSettings(saved) {
         : defaults.badgeAutoHideSeconds;
     delete merged.potPort;
 
-    // Reconcile actionEnabled with current ACTION_DEFS
+    merged.customSearches = normalizeCustomSearches(saved.customSearches).items;
     const nextEnabled = { ...defaults.actionEnabled };
+    for (const { id } of merged.customSearches) nextEnabled[id] = true;
     if (saved.actionEnabled && typeof saved.actionEnabled === "object") {
         Object.keys(nextEnabled).forEach((id) => {
             if (typeof saved.actionEnabled[id] === "boolean") {
@@ -165,7 +238,9 @@ function mergeSettings(saved) {
     merged.actionEnabled = nextEnabled;
 
     // Each known ID can be claimed once; append missing actions in default order.
-    const remaining = new Set(defaults.actionOrder);
+    const remaining = new Set(Object.keys(nextEnabled));
+    const pins = Array.isArray(saved.pinnedActionIds) ? saved.pinnedActionIds : [];
+    merged.pinnedActionIds = [...new Set(pins.filter(id => remaining.has(id)))].slice(0, MAX_PINS);
     const savedOrder = Array.isArray(saved.actionOrder)
         ? saved.actionOrder.filter((id) => remaining.delete(id))
         : [];
@@ -1434,6 +1509,24 @@ function buildSingleActionMenuItem(id, ctx) {
     }
 }
 
+function currentActionMap() {
+    return new Map(getActionDefs(state.settings).map(def => [def.id, def]));
+}
+
+function customSearchItem(def, text) {
+    return {
+        title: def.label,
+        icon: def.icon(),
+        fn: () => {
+            const url = buildSearchURL(def.urlTemplate, text);
+            try {
+                if (url && hs.urlevent.openURL(url) !== false) return;
+            } catch (_) { /* Exceptions may contain the full search URL. */ }
+            showToast(t("Unable to open custom search", "無法開啟自訂搜尋"));
+        },
+    };
+}
+
 function buildPopupMenu(session) {
     const text = (session && session.text) || "";
     const hasText = text.trim().length > 0;
@@ -1452,22 +1545,27 @@ function buildPopupMenu(session) {
             detectedPath: detectExistingFilePath(text),
         };
 
+        const definitions = currentActionMap();
+        const pins = state.settings.pinnedActionIds;
+        const pinned = new Map();
         let lastGroup = null;
-
-        order.forEach((id) => {
-            if (enabledMap[id] === false) return;
-            const def = ACTION_DEF_MAP[id];
-            if (!def) return;
-
-            const item = buildSingleActionMenuItem(id, ctx);
-            if (!item) return;
-
-            if (lastGroup !== null && def.group !== lastGroup && items.length > 0) {
-                items.push({ title: "-" });
+        for (const id of order) {
+            const def = definitions.get(id);
+            if (!def || enabledMap[id] === false) continue;
+            const item = def.group === "custom" ? customSearchItem(def, text) : buildSingleActionMenuItem(id, ctx);
+            if (!item) continue;
+            if (pins.includes(id)) {
+                pinned.set(id, item);
+                continue;
             }
+            if (lastGroup !== null && def.group !== lastGroup) items.push({ title: "-" });
             items.push(item);
             lastGroup = def.group;
-        });
+        }
+        if (pinned.size) {
+            if (items.length) items.unshift({ title: "-" });
+            items.unshift(...pins.map(id => pinned.get(id)).filter(Boolean));
+        }
 
         if (items.length === 0) {
             items.push({ title: t("(All actions are disabled)", "（所有動作皆已停用）"), disabled: true });
@@ -1896,6 +1994,17 @@ function importSettingsFromFile() {
                 if (!hasKnownKey) {
                     return { ok: false, error: t("No recognized PopMenu settings keys found", "找不到可識別的 PopMenu 設定欄位"), settings: state.settings };
                 }
+                if (parsed.customSearches !== undefined) {
+                    const { invalidIndexes } = normalizeCustomSearches(parsed.customSearches);
+                    if (!Array.isArray(parsed.customSearches) || invalidIndexes.length) {
+                        const at = invalidIndexes.length ? `[${invalidIndexes[0]}]` : "";
+                        return { ok: false, error: t("Invalid customSearches", "無效的 customSearches") + at };
+                    }
+                }
+                if (parsed.pinnedActionIds !== undefined && (!Array.isArray(parsed.pinnedActionIds) ||
+                    parsed.pinnedActionIds.some(id => typeof id !== "string" || !id.trim()))) {
+                    return { ok: false, error: t("Invalid pinnedActionIds", "無效的 pinnedActionIds") };
+                }
                 state.settings = mergeSettings(parsed);
                 saveSettings();
                 if (!state.settings.enabled) hideBadge();
@@ -1939,7 +2048,8 @@ const PREFERENCE_KEYS = new Set([
 
 function createPreferencesController(deps) {
     const currentState = deps.state;
-    const actionDefs = deps.actionDefs;
+    const actionDefs = () => getActionDefs(currentState.settings, deps.actionDefs);
+    const knownAction = id => currentState.settings.actionOrder.includes(id);
     const persist = deps.saveSettings;
     const makeDefaults = deps.defaults;
 
@@ -1980,13 +2090,13 @@ function createPreferencesController(deps) {
     }
 
     function setActionEnabled(id, enabled) {
-        if (!actionDefs.some((definition) => definition.id === id)) return currentState.settings;
+        if (!knownAction(id)) return currentState.settings;
         currentState.settings.actionEnabled[id] = !!enabled;
         return save();
     }
 
     function moveAction(id, delta) {
-        if (!actionDefs.some((definition) => definition.id === id)) return currentState.settings;
+        if (!knownAction(id)) return currentState.settings;
         const order = [...currentState.settings.actionOrder];
         const index = order.indexOf(id);
         const target = index + Number(delta || 0);
@@ -2000,8 +2110,73 @@ function createPreferencesController(deps) {
     }
 
     function enableAllActions() {
-        actionDefs.forEach((definition) => { currentState.settings.actionEnabled[definition.id] = true; });
+        for (const id of currentState.settings.actionOrder) currentState.settings.actionEnabled[id] = true;
         return save();
+    }
+
+    function saveAction(id) {
+        save();
+        return { ok: true, id };
+    }
+
+    function saveCustomSearch(input) {
+        const settings = currentState.settings;
+        const searches = settings.customSearches;
+        const name = typeof input?.name === "string" ? input.name.trim() : "";
+        let id = input?.id;
+        const existing = searches.find(item => item.id === id);
+        if (id !== undefined && !existing) return { ok: false, error: "missing" };
+        const names = builtInNames(deps.actionDefs);
+        for (const item of searches) if (item !== existing) names.add(item.name.toLowerCase());
+        const error = searchNameError(name, names);
+        if (error) return { ok: false, error };
+        const { urlTemplate } = input;
+        const result = validateSearchTemplate(urlTemplate);
+        if (!result.ok) return result;
+        if (existing) {
+            if (existing.name === name && existing.urlTemplate === urlTemplate) return { ok: true, id };
+            Object.assign(existing, { name, urlTemplate });
+        } else {
+            let number = 1;
+            while (settings.actionEnabled[`custom:${number}`] !== undefined) number++;
+            id = `custom:${number}`;
+            searches.push({ id, name, urlTemplate });
+            settings.actionOrder.push(id);
+            settings.actionEnabled[id] = true;
+        }
+        return saveAction(id);
+    }
+
+    function removeCustomSearch(id) {
+        const settings = currentState.settings;
+        const index = settings.customSearches.findIndex(item => item.id === id);
+        if (index < 0) return { ok: false, error: "missing" };
+        settings.customSearches.splice(index, 1);
+        settings.actionOrder = settings.actionOrder.filter(value => value !== id);
+        settings.pinnedActionIds = settings.pinnedActionIds.filter(value => value !== id);
+        delete settings.actionEnabled[id];
+        return saveAction(id);
+    }
+
+    function setActionPinned(id, pinned) {
+        const pins = currentState.settings.pinnedActionIds;
+        if (!knownAction(id) || typeof pinned !== "boolean") return { ok: false, error: "missing" };
+        if (pins.includes(id) === pinned) return { ok: true, id };
+        if (pinned && pins.length >= MAX_PINS) return { ok: false, error: "limit" };
+        if (pinned) pins.push(id);
+        else pins.splice(pins.indexOf(id), 1);
+        return saveAction(id);
+    }
+
+    function movePinnedAction(id, delta) {
+        const pins = currentState.settings.pinnedActionIds;
+        const index = pins.indexOf(id);
+        if (index < 0 || ![-1, 1].includes(delta) || index + delta < 0 || index + delta >= pins.length) {
+            return { ok: false, error: "move" };
+        }
+        pins.splice(index, 1);
+        pins.splice(index + delta, 0, id);
+        return saveAction(id);
     }
 
     function resetPreferences() {
@@ -2064,11 +2239,16 @@ function createPreferencesController(deps) {
     return {
         getPreferencesSnapshot: () => ({
             settings: currentState.settings,
-            actionDefs,
+            actionDefs: actionDefs(),
+            maxPins: MAX_PINS,
             openccPath: deps.openccPath(),
             currentVersion: deps.currentVersion,
         }),
         setPreference,
+        saveCustomSearch,
+        removeCustomSearch,
+        setActionPinned,
+        movePinnedAction,
         setActionEnabled,
         moveAction,
         enableAllActions,
@@ -2307,14 +2487,16 @@ function refreshStatusBar() {
 function buildQuickToggleSubmenu() {
     const enabledMap = state.settings.actionEnabled || {};
     const order = state.settings.actionOrder || [];
+    const definitions = currentActionMap();
     const items = order
-        .map((id) => ACTION_DEF_MAP[id])
+        .map((id) => definitions.get(id))
         .filter(Boolean)
         .map((def) => ({
             title: actionLabel(def),
             checked: enabledMap[def.id] !== false,
             fn: () => {
-                state.settings.actionEnabled[def.id] = !(enabledMap[def.id] !== false);
+                if (state.settings.actionEnabled !== enabledMap || !Object.hasOwn(enabledMap, def.id)) return;
+                enabledMap[def.id] = enabledMap[def.id] === false;
                 saveSettings();
                 showToast(
                     (state.settings.actionEnabled[def.id] ? t("Enabled: ", "已開啟：") : t("Disabled: ", "已停用：")) +
@@ -2328,10 +2510,7 @@ function buildQuickToggleSubmenu() {
     items.push({
         title: t("Enable All Actions", "開啟全部動作"),
         fn: () => {
-            ACTION_DEFS.forEach((d) => {
-                state.settings.actionEnabled[d.id] = true;
-            });
-            saveSettings();
+            createLivePreferencesController().enableAllActions();
             showToast(t("Enabled all actions", "已開啟全部動作"));
         },
     });
@@ -2688,5 +2867,5 @@ const spoon = {
 
 module.exports = spoon;
 if (typeof process !== "undefined" && process.env.NODE_TEST_CONTEXT) {
-    module.exports.__test = { createPreferencesController };
+    module.exports.__test = { createPreferencesController, buildSearchURL };
 }

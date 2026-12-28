@@ -539,6 +539,24 @@ test("preferences: cancellation and invalid JSON preserve settings, valid import
     assert.ok(ui.texts().includes("layout.json"));
 });
 
+test("backup: invalid custom definitions preserve current settings", async (t) => {
+    const saved = { language: "en", uiFontSize: 16 };
+    const ui = preferences(t, saved);
+    const finish = mockFileDialog();
+    ui.click("Appearance & General");
+    ui.click("Configure…", 5);
+    const item = { id: "custom:1", name: "Example", urlTemplate: "https://example.org/{text}" };
+    for (const fields of [{ customSearches: {} }, { customSearches: [item, item] }, { customSearches: [{ ...item, urlTemplate: "http://bad.org/{text}" }] },
+        { pinnedActionIds: "copy" }, { pinnedActionIds: [null] }]) {
+        hs.osascript = { javascript: async () => ({ success: true, result: JSON.stringify({ uiFontSize: 12, ...fields }) }) };
+        ui.click("Import");
+        finish("/example/invalid.json");
+        await finishCommand();
+        assert.deepEqual(ui.settings, saved);
+        assert.ok(ui.texts().some(text => text.includes(Object.keys(fields)[0])));
+    }
+});
+
 test("preferences: delayed import must not reopen a hidden window", async (t) => {
     const ui = preferences(t, { uiFontSize: 16 });
     const finish = mockFileDialog();

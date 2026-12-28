@@ -37,6 +37,59 @@ function settingsRoundTrip(t) {
     };
 }
 
+const search = { id: "custom:1", name: "GitHub Code", urlTemplate: "https://github.com/search?q={text}&type=code" };
+
+test("template: encode only text once in a query value or path", (t) => {
+    const { buildSearchURL } = loadSpoon(t).spoon.__test;
+    assert.equal(typeof buildSearchURL, "function");
+    assert.equal(buildSearchURL(search.urlTemplate, " C++ & JS "), "https://github.com/search?q=C%2B%2B%20%26%20JS&type=code");
+    const base = "https://xn--fsq.example.org:443/%2F/";
+    for (const [text, encoded] of [["台北", "%E5%8F%B0%E5%8C%97"], ["#/測試?%20", "%23%2F%E6%B8%AC%E8%A9%A6%3F%2520"], ["a\n😀", "a%0A%F0%9F%98%80"]]) {
+        assert.equal(buildSearchURL(base + "{text}?lang=en", text), base + encoded + "?lang=en");
+    }
+    for (const value of ["", "  ", "\ud800", ".", ".."]) assert.equal(buildSearchURL(base + "{text}", value), null);
+    assert.equal(buildSearchURL(base + "%2e{text}", "."), null);
+    assert.equal(buildSearchURL("https://example.org?q={text}", ".."), "https://example.org?q=..");
+});
+
+test("template: reject ambiguous, malformed or dynamic destinations", (t) => {
+    const { buildSearchURL } = loadSpoon(t).spoon.__test;
+    assert.equal(typeof buildSearchURL, "function");
+    for (const url of [null, 123, "http://example.org/{text}", "https://{text}.org/", "https://me@example.org/{text}",
+        "https://example.org:{text}/", "https://example.org:0/{text}", "https://example.org:65536/{text}",
+        "https://127.0.0.1/{text}", "https://-bad.org/{text}", "https://example..org/{text}", "https://example.org\\evil.org/{text}",
+        ...["{TEXT}", "{text}/{other}", "{text}/{text}", "no-token", "a b/{text}", "?{text}=1", "?x=a&{text}=b", "?x={text}#a",
+            "#q={text}", "?q=%%{text}", "?q={text}\n", "?q=%2q{text}"].map(path => "https://example.org/" + path)]) {
+        assert.equal(buildSearchURL(url, "word"), null, String(url));
+    }
+});
+
+test("settings: custom search and pins round trip with only valid references", (t) => {
+    const roundTrip = settingsRoundTrip(t);
+    const legacy = roundTrip({ searchEngineURL: "https://example.org?q=" });
+    assert.equal(legacy.actionOrder.length, 19);
+    assert.deepEqual(legacy.customSearches, []);
+    assert.deepEqual(legacy.pinnedActionIds, []);
+    const other = { ...search, id: "custom:8", name: "Docs" };
+    const saved = roundTrip({ ...legacy,
+        customSearches: [null, { ...search, id: "copy" }, { ...search, name: " GitHub Code ", extra: 1 },
+            { ...search, name: "Duplicate ID" }, ...["github code", "COPY", "複製", "-", "", 3, "a\nb", "😀".repeat(41)].map(name => ({ ...other, name })),
+            ...["custom:0", "custom:01", "custom:9007199254740992", 5].map(id => ({ ...other, id })), { ...other, urlTemplate: "invalid" }, other],
+        actionEnabled: { "custom:1": false, "custom:2": true }, actionOrder: ["custom:1", "copy", "custom:1", "custom:2"],
+        pinnedActionIds: ["custom:1", "copy", "custom:1", "custom:2", null, "cut", "openlink", "paste", "search", "bob"],
+    });
+    assert.deepEqual(saved.customSearches, [search, other]);
+    assert.deepEqual(saved.actionOrder.slice(0, 3), ["custom:1", "copy", "openlink"]);
+    assert.equal(saved.actionOrder.at(-1), "custom:8");
+    assert.equal(saved.actionOrder.length, 21);
+    assert.equal(saved.actionEnabled[search.id], false);
+    assert.equal(saved.actionEnabled[other.id], true);
+    assert.equal(saved.actionEnabled["custom:2"], undefined);
+    assert.deepEqual(saved.pinnedActionIds, [search.id, "copy", "cut", "openlink", "paste", "search"]);
+    assert.equal(saved.searchEngineURL, "https://example.org?q=");
+    assert.deepEqual(roundTrip(saved), { ...saved, enabled: !saved.enabled });
+});
+
 test("settings: keeps first valid occurrence and preserves disabled actions on reload", (t) => {
     const roundTrip = settingsRoundTrip(t);
     const defaults = roundTrip({});
@@ -129,6 +182,14 @@ function startSpoon(t, settings) {
         badgeVisible: false,
         selection: "",
         popups: [],
+        openedURLs: [], notifications: [],
+        quickActions: () => env.statusMenu().find(item => item.title === "Quick Toggle Actions").menu,
+        popup(text) {
+            env.advance(160);
+            env.selection = text;
+            env.spoon.triggerMenuViaHotkey();
+            return env.popups.at(-1);
+        },
         keys: [],
     };
     let now = 0;
@@ -175,9 +236,11 @@ function startSpoon(t, settings) {
             hide: () => { env.badgeVisible = false; },
         }) },
         pasteboard: board,
+        urlevent: { openURL(url) { env.openedURLs.push(url); return true; } },
+        notify: { show: (title, message) => env.notifications.push(message) },
         permissions: { checkAccessibility: () => true, checkEventPosting: () => true },
         menubar: { create: () => ({
-            setMenu: noop, show: noop, setIcon: noop, setTooltip: noop, destroy: noop,
+            setMenu: fn => { env.statusMenu = fn; }, show: noop, setIcon: noop, setTooltip: noop, destroy: noop,
             popUpMenu: (items) => env.popups.push(items),
         }) },
         hotkey: { bind: () => ({ disable: noop }) },
@@ -214,6 +277,74 @@ for (const [paste, pastePlain, expected] of [
         }
     });
 }
+
+test("menu: custom search opens on click only, S keeps the configured engine", (t) => {
+    const env = startSpoon(t, { customSearches: [search], searchEngineURL: "https://example.org/find?q=" });
+    const menu = env.popup(" C++ & JS ");
+    assert.deepEqual(env.openedURLs, []);
+    const entry = menu.find(item => item.title === search.name);
+    assert.ok(entry);
+    env.selection = "another selection";
+    entry.fn();
+    assert.deepEqual(env.openedURLs, ["https://github.com/search?q=C%2B%2B%20%26%20JS&type=code"]);
+    menu.find(item => item.shortcut === "S").fn();
+    assert.equal(env.openedURLs[1], "https://example.org/find?q=C%2B%2B%20%26%20JS");
+});
+
+test("menu: failed search never retries elsewhere or discloses selection", (t) => {
+    const env = startSpoon(t, { language: "zh-Hant", customSearches: [search] });
+    const entry = env.popup("private").find(item => item.title === search.name);
+    assert.ok(entry);
+    for (const throws of [false, true]) {
+        hs.urlevent.openURL = url => { env.openedURLs.push(url); if (throws) throw Error(url); return false; };
+        entry.fn();
+    }
+    assert.equal(env.openedURLs.length, 2);
+    assert.equal(env.notifications.length, 2);
+    assert.ok(env.notifications.every(message => /無法/.test(message) && !/private|github/.test(message)));
+});
+
+test("menu: pins filter before grouping and leave no duplicate actions or separators", (t) => {
+    const env = startSpoon(t, { customSearches: [search], useClipboardFallback: false,
+        pinnedActionIds: ["openlink", search.id, "shortcuts", "copy", "paste_plain"], actionOrder: ["paste", "paste_plain", "copy"] });
+    for (const text of ["plain text", "https://example.org"]) {
+        const items = env.popup(text);
+        const titles = items.map(item => item.title);
+        const start = text === "plain text" ? 0 : 1;
+        if (start) assert.equal(items[0].shortcut, "O");
+        assert.deepEqual(titles.slice(start, start + 3), [search.name, "Copy", "Paste as Plain Text"]);
+        assert.equal(titles[start + 3], "-");
+        assert.equal(items[start + 4].shortcut, "V");
+        assert.ok(!titles.includes("macOS Shortcuts"));
+        assert.equal(titles.filter(title => title === search.name).length, 1);
+        assert.equal(items.filter(item => item.shortcut === "C").length, 1);
+        assert.ok(!titles.some((title, index) => title === "-" && titles[index - 1] === "-"));
+    }
+    assert.deepEqual(env.popup("").filter(item => item.shortcut).map(item => item.shortcut), ["V", "P"]);
+});
+
+test("quick toggle: custom actions share enabled state without reordering pins", (t) => {
+    const env = startSpoon(t, { actionOrder: ["copy", search.id], pinnedActionIds: [search.id, "copy"], customSearches: [search] });
+    const quick = () => env.quickActions()[1];
+    assert.equal(quick().title, search.name);
+    quick().fn();
+    assert.equal(quick().checked, false);
+    const menu = env.popup("abc");
+    assert.equal(menu[0].title, "Copy");
+    assert.ok(!menu.some(item => item.title === search.name));
+    env.quickActions().at(-1).fn();
+    assert.equal(quick().checked, true);
+    assert.equal(env.popup("abc")[0].title, search.name);
+});
+
+test("menu: pin the whole Shortcuts menu and keep all-disabled fallback", (t) => {
+    const env = startSpoon(t, { pinnedActionIds: ["shortcuts"], enabledShortcuts: [{ id: "one", name: "Example" }] });
+    const items = env.popup("test");
+    assert.equal(items[0].title, "macOS Shortcuts");
+    assert.equal(items[0].menu[0].title, "Example");
+    for (const item of env.quickActions()) if (item.checked) item.fn();
+    assert.deepEqual(env.popup("abc").map(item => item.title), ["(All actions are disabled)", "-", "Preferences…"]);
+});
 
 test("menu: default paste order and target are preserved", (t) => {
     const env = startSpoon(t, { useClipboardFallback: false });
