@@ -51,6 +51,14 @@ All actions can be toggled and reordered individually in the Preferences window 
 | Open Link | Auto-shows when a URL is selected and opens it in your browser | `O` | On |
 | Send Email | Auto-shows when an email address is selected and opens Mail | — | On |
 | Reveal in Finder | Auto-shows when a local file or folder path is selected | `F` | On |
+| Copy RGB | `#AbC` → `rgb(170, 187, 204)`; also accepts six hex digits after `#` | — | Off |
+| Copy Local Time | Unix seconds or milliseconds → local date, time and UTC offset | — | Off |
+
+Enable either conversion in **Actions & Order** (20 actions per page). The menu previews the result; click to copy it without opening a site or replacing the selection. The entire selection must match after trimming, with at most 64 UTF-16 code units before trimming.
+
+Timestamps must have 10 digits (seconds) or 13 digits (milliseconds), no leading zero, and fall between `1000000000` seconds inclusive and `4102444800` exclusive. For example, `1700000000123` in Taipei gives `2023-11-15 06:13:20.123 +08:00`. Some phone numbers and IDs also match, so check the date first.
+
+An older custom search with the same name keeps its settings and appears with a **Search:** prefix. You can edit its URL without renaming it. New searches must use a different name.
 
 ### Search & Clipboard
 

@@ -54,6 +54,10 @@ const ACTION_DEFS = [
     { id: "case_convert", icon: () => makeSymbolIcon("textformat"), label: "Change Case", desc: "UPPERCASE / lowercase / Capitalize Words", labelZh: "大小寫轉換", descZh: "大寫 / 小寫 / 首字母大寫", group: "text", defaultEnabled: true },
     { id: "word_count", icon: () => makeSymbolIcon("number"), label: "Word Count", desc: "Show CJK characters, words, and character counts", labelZh: "字數統計", descZh: "即時顯示中文字數、英文詞數與字元數", group: "text", defaultEnabled: true },
     { id: "shortcuts", icon: () => makeSymbolIcon("square.stack.3d.up"), label: "macOS Shortcuts", desc: "Auto-scan Shortcuts accepting input (shown in a submenu)", labelZh: "macOS 捷徑", descZh: "自動掃描支援輸入的系統捷徑（啟用後收進子選單）", group: "text", defaultEnabled: true },
+
+    // Append opt-in conversions without moving any existing action.
+    { id: "hex_rgb", icon: () => makeSymbolIcon("paintpalette"), label: "Copy RGB", desc: "Convert a #RGB or #RRGGBB hex color to RGB", labelZh: "複製 RGB", descZh: "將 #RGB 或 #RRGGBB 色碼轉成 RGB", group: "smart", smart: true, defaultEnabled: false },
+    { id: "unix_local", icon: () => makeSymbolIcon("clock"), label: "Copy Local Time", desc: "Convert a Unix timestamp to local time", labelZh: "複製本地時間", descZh: "將 Unix 時間戳轉成本地時間", group: "smart", smart: true, defaultEnabled: false },
 ];
 
 const ACTION_DEF_MAP = {};
@@ -61,6 +65,9 @@ ACTION_DEFS.forEach((d) => {
     ACTION_DEF_MAP[d.id] = d;
 });
 
+// These names were valid custom searches before the conversions were added.
+const LEGACY_SEARCH_NAMES = new Set([ACTION_DEF_MAP.hex_rgb, ACTION_DEF_MAP.unix_local]
+    .flatMap(def => [def.label.toLowerCase(), def.labelZh.toLowerCase()]));
 const MAX_PINS = 6;
 const PREFERENCES_LABEL = ["Preferences…", "偏好設定…"];
 const ENABLE_ALL_LABEL = ["Enable All Actions", "開啟全部動作"];
@@ -117,6 +124,7 @@ function normalizeCustomSearches(value, builtIns = ACTION_DEFS) {
     const items = [], invalidIndexes = [];
     const ids = new Set(builtIns.map(d => d.id));
     const names = builtInNames(builtIns);
+    for (const name of LEGACY_SEARCH_NAMES) names.delete(name);
     if (Array.isArray(value)) value.forEach((item, index) => {
         const id = item?.id;
         const name = typeof item?.name === "string" ? item.name.trim() : "";
@@ -133,10 +141,14 @@ function normalizeCustomSearches(value, builtIns = ACTION_DEFS) {
 }
 
 function getActionDefs(settings, builtIns = ACTION_DEFS) {
-    return builtIns.concat((settings.customSearches || []).map(({ id, name, urlTemplate }) => ({
-        id, label: name, desc: validateSearchTemplate(urlTemplate).host, group: "custom", urlTemplate,
-        icon: () => makeSymbolIcon("magnifyingglass"), defaultEnabled: true,
-    })));
+    return builtIns.concat((settings.customSearches || []).map(({ id, name, urlTemplate }) => {
+        const legacy = LEGACY_SEARCH_NAMES.has(name.toLowerCase());
+        return {
+            id, label: legacy ? `Search: ${name}` : name, labelZh: legacy ? `搜尋：${name}` : name,
+            desc: validateSearchTemplate(urlTemplate).host, group: "custom", urlTemplate,
+            icon: () => makeSymbolIcon("magnifyingglass"), defaultEnabled: true,
+        };
+    }));
 }
 
 const SHORTCUT_OUTPUTS = ["copy", "preview", "ignore"];
@@ -618,6 +630,33 @@ function replaceSelection(newText, targetApp) {
 // ---------------------------------------------------------------------------
 // Text Detection & Parsers (URL, Email, File Path, Word Count, HTML->MD)
 // ---------------------------------------------------------------------------
+
+function hexToRGB(text) {
+    if (typeof text !== "string" || text.length > 64) return null;
+    const hex = text.trim();
+    if (!/^#[\da-f]{3}(?:[\da-f]{3})?$/i.test(hex)) return null;
+    const digits = hex.length === 4 ? hex.slice(1).replace(/./g, "$&$&") : hex.slice(1);
+    const channels = digits.match(/../g).map(pair => parseInt(pair, 16));
+    return `rgb(${channels.join(", ")})`;
+}
+
+function unixToLocalTime(text) {
+    if (typeof text !== "string" || text.length > 64) return null;
+    const value = text.trim();
+    if (!/^[1-9]\d{9}(?:\d{3})?$/.test(value)) return null;
+    const milliseconds = value.length === 13;
+    const epoch = Number(value) * (milliseconds ? 1 : 1000);
+    if (epoch >= 4102444800000) return null; // 2100-01-01 UTC, exclusive
+    const date = new Date(epoch);
+    const pad = n => String(n).padStart(2, "0");
+    const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(":");
+    const fraction = milliseconds ? `.${value.slice(-3)}` : "";
+    const offset = -date.getTimezoneOffset();
+    const minutes = Math.abs(offset);
+    const zone = `${offset < 0 ? "-" : "+"}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+    return `${day} ${time}${fraction} ${zone}`;
+}
 
 function detectURL(text) {
     const trimmed = text.trim();
@@ -1331,6 +1370,19 @@ function buildSingleActionMenuItem(id, ctx) {
     const { text, session, targetApp, detectedURL, detectedEmail, detectedPath } = ctx;
 
     switch (id) {
+        case "hex_rgb":
+        case "unix_local": {
+            const result = id === "hex_rgb" ? hexToRGB(text) : unixToLocalTime(text);
+            if (!result) return null;
+            return {
+                title: actionLabel(ACTION_DEF_MAP[id]) + t(": ", "：") + result,
+                icon: actionIcon(id),
+                fn: () => {
+                    if (!copyResult(result)) showToast(t("Copy failed", "複製失敗"));
+                },
+            };
+        }
+
         case "openlink":
             if (!detectedURL) return null;
             return {
@@ -1592,7 +1644,7 @@ function currentActionMap() {
 
 function customSearchItem(def, text) {
     return {
-        title: def.label,
+        title: actionLabel(def),
         icon: def.icon(),
         fn: () => {
             const url = buildSearchURL(def.urlTemplate, text);
@@ -2252,6 +2304,7 @@ function createPreferencesController(deps) {
         const existing = searches.find(item => item.id === id);
         if (id !== undefined && !existing) return { ok: false, error: "missing" };
         const names = builtInNames(deps.actionDefs);
+        if (existing?.name === name && LEGACY_SEARCH_NAMES.has(name.toLowerCase())) names.delete(name.toLowerCase());
         for (const item of searches) if (item !== existing) names.add(item.name.toLowerCase());
         const error = searchNameError(name, names);
         if (error) return { ok: false, error };
@@ -3020,5 +3073,5 @@ const spoon = {
 
 module.exports = spoon;
 if (typeof process !== "undefined" && process.env.NODE_TEST_CONTEXT) {
-    module.exports.__test = { createPreferencesController, buildSearchURL };
+    module.exports.__test = { createPreferencesController, buildSearchURL, hexToRGB, unixToLocalTime };
 }

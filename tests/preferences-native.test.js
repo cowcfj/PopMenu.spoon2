@@ -134,9 +134,9 @@ test("preferences: one page also fits a registry with 20 actions, with no Smart 
 for (const h of [800, 568]) {
     test(`preferences: all production rows have nonzero space at ${h}pt usable height`, (t) => {
         const ui = preferences(t, { language: "zh-Hant", uiFontSize: 18 }, { x: -1280, y: 25, w: 1280, h });
-        assert.equal(ui.buttons("開啟").length, 19);
-        assert.equal(ui.buttons("↑").length, 18);
-        assert.equal(ui.buttons("↓").length, 18);
+        assert.equal(ui.buttons("開啟").length, 20);
+        assert.equal(ui.buttons("↑").length, 19);
+        assert.equal(ui.buttons("↓").length, 20);
         assert.ok(ui.texts().includes("開啟連結") && ui.texts().includes("macOS 捷徑"));
         assert.ok(!ui.texts().some((s) => /情境自動|^動作$|^已(開啟|關閉)$/.test(s)));
         assert.ok(ui.frame.y >= 25 && ui.frame.y + ui.frame.h <= h + 25);
@@ -170,7 +170,7 @@ test("preferences: search keeps matching rows and does not move hidden actions",
     assert.equal(ui.settings.actionEnabled.paste, false);
     assert.deepEqual(ui.settings.actionOrder.slice(0, 3), ["paste", "copy", "cut"]);
     ui.click("Clear Search");
-    assert.equal(ui.buttons("↓").length, 18);
+    assert.equal(ui.buttons("↓").length, 20);
     ui.click("Search Actions…");
     ui.submit(0, "zz-not-found");
     assert.ok(ui.texts().some((text) => /no matching actions/i.test(text)));
@@ -298,7 +298,7 @@ test("preferences: reuses the native window, resets navigation, persists order a
     assert.equal(ui.hidden, 1);
     assert.equal(ui.destroyed, 0);
     assert.ok(ui.texts().indexOf("貼上") < ui.texts().indexOf("複製"));
-    assert.equal(ui.buttons("關閉").length, 19);
+    assert.equal(ui.buttons("關閉").length, 20);
     ui.spoon.stop();
     assert.equal(ui.destroyed, 1);
 });
@@ -338,7 +338,7 @@ test("preferences: main tabs switch both ways and highlight only the selected ta
     ui.click("Configure…");
     actions.press();
     assert.equal(surface(ui, actions), active);
-    assert.equal(ui.buttons("On").length, 19);
+    assert.equal(ui.buttons("On").length, 20);
     assert.equal(ui.buttons("← General").length, 0);
 });
 
@@ -362,7 +362,7 @@ test("preferences: compact mode and font change resize immediately without losin
     ui.window.hide();
     ui.spoon.openPreferencesWindow();
     assert.equal(ui.created, created);
-    assert.equal(ui.buttons("On").length, 19);
+    assert.equal(ui.buttons("On").length, 20);
     ui.click("Reset Defaults");
     ui.confirm(0);
     assert.equal(ui.settings.uiDensity, "auto");
@@ -542,7 +542,7 @@ test("preferences: cancellation and invalid JSON preserve settings, valid import
     }
     assert.equal(ui.settings.uiDensity, "compact");
     assert.equal(ui.settings.uiFontSize, 18);
-    assert.equal(ui.settings.actionOrder.length, 19);
+    assert.equal(ui.settings.actionOrder.length, 21);
     assert.equal(ui.buttons("Import").length, 1);
     assert.ok(ui.texts().includes("layout.json"));
 });
@@ -580,7 +580,7 @@ test("preferences: delayed import must not reopen a hidden window", async (t) =>
     assert.deepEqual(ui.settings, { uiFontSize: 16 });
     ui.spoon.openPreferencesWindow();
     assert.equal(ui.shown, 2);
-    assert.equal(ui.buttons("On").length, 19);
+    assert.equal(ui.buttons("On").length, 20);
 });
 
 test("preferences: scan results and status belong to the initiating section", async (t) => {
@@ -703,7 +703,7 @@ test("preferences: a retired dialog cannot alter a reopened window", (t) => {
     ui.click("Appearance & General");
     ui.click("Actions & Order");
     submit(0, "copy");
-    assert.equal(ui.buttons("On").length, 19);
+    assert.equal(ui.buttons("On").length, 20);
 });
 
 test("preferences: small screens switch between two action columns and full-width settings", (t) => {
@@ -714,8 +714,8 @@ test("preferences: small screens switch between two action columns and full-widt
         ui.click(i ? "Standard" : "Compact");
         assert.equal(ui.buttons("← General").length, 1);
         ui.click("Actions & Order");
-        assert.equal(ui.buttons("On").length, 19);
-        assert.equal(ui.buttons("↑").length, 18);
+        assert.equal(ui.buttons("On").length, 20);
+        assert.equal(ui.buttons("↑").length, 19);
         assert.ok(ui.frame.w <= 900 && ui.frame.h <= 568);
     }
 });
@@ -756,7 +756,6 @@ test("preferences: tabs, switches and arrows have a continuous rounded frame wit
 test("preferences: single arrows, search and General never leave an empty half or border", (t) => {
     const ui = preferences(t);
     const down = ui.buttons("↓")[0];
-    const up = ui.buttons("↑").at(-1);
     const middle = ui.buttons("↓")[1];
     const assertNoJoint = (button) => {
         const [frame, , join] = ui.children(button.parent.parent);
@@ -764,9 +763,12 @@ test("preferences: single arrows, search and General never leave an empty half o
         for (const part of ui.children(join)) assert.equal(part.fill.value, "clear");
     };
     assertNoJoint(down);
-    assertNoJoint(up);
     assert.notEqual(surface(ui, down), "clear");
+    ui.click("Next");
+    const up = ui.buttons("↑")[0];
+    assertNoJoint(up);
     assert.notEqual(surface(ui, up), "clear");
+    ui.click("Previous");
     ui.click("Search Actions…");
     ui.submit(0, "Paste");
     assertNoJoint(middle);
@@ -795,7 +797,7 @@ test("preferences: switches use 64pt halves at 14pt without shrinking General or
     assert.equal(ui.buttons("Standard")[0].size.w, 96);
     ui.click("Actions & Order");
     assert.equal(ui.created, 1);
-    assert.equal(ui.buttons("On").length, 19);
+    assert.equal(ui.buttons("On").length, 20);
 });
 
 test("preferences: all eight General buttons share a fixed trailing column independent of label length", (t) => {
@@ -885,7 +887,7 @@ test("preferences: full segment backgrounds invoke the active callback once and 
     hit("Blue", 0, 94)();
     assert.equal(ui.settings.badgeTheme, "blue");
     hit("Actions & Order")();
-    assert.equal(ui.buttons("On").length, 19);
+    assert.equal(ui.buttons("On").length, 20);
 });
 
 function sites(count) {
@@ -916,15 +918,49 @@ test("preferences: 19/20 fit; 21/32/50 remain reachable at all densities and siz
     }
 });
 
-for (const [n, h, zh] of [[1, 800, false], [2, 568, false], [13, 800, true], [31, 568, true]]) {
-    test(`preferences: page all ${19 + n} actions and retain global toggles`, (t) => {
+// Start from the first unfiltered page; locate the actual row, not a fixed built-in count.
+function actionRow(ui, label) {
+    while (!ui.texts().includes(label) && ui.buttons("Next").length) ui.click("Next");
+    const labels = ui.texts().filter(text => !/^\d+$/.test(text));
+    const index = labels.indexOf(label);
+    assert.ok(index >= 0, `Missing action: ${label}`);
+    return index;
+}
+
+for (const zh of [false, true]) {
+    test(`preferences: 21 built-ins span two pages and distinguish legacy searches (${zh})`, t => {
+        const name = zh ? "複製 RGB" : "Copy RGB";
+        const ui = preferences(t, { language: zh ? "zh-Hant" : "en" });
+        assert.ok(ui.texts().includes(name));
+        ui.click(zh ? "下一頁" : "Next");
+        assert.equal(ui.buttons(zh ? "開啟" : "On").length, 1);
+        assert.ok(ui.texts().includes(zh ? "複製本地時間" : "Copy Local Time"));
+        ui.click(zh ? "開啟" : "On");
+        assert.equal(ui.settings.actionEnabled.unix_local, true);
+        assert.equal(ui.settings.actionEnabled.hex_rgb, false);
+        ui.click("↑");
+        assert.equal(ui.settings.actionOrder[19], "unix_local");
+        assert.equal(ui.buttons(zh ? "上一頁" : "Previous").length, 0);
+        ui.click(zh ? "全部開啟" : "Enable All");
+        assert.equal(Object.keys(ui.settings.actionEnabled).length, 21);
+        assert.ok(Object.values(ui.settings.actionEnabled).every(Boolean));
+        const custom = preferences(t, { language: zh ? "zh-Hant" : "en", customSearches: [{ ...sites(1)[0], name }] });
+        custom.click(zh ? "搜尋動作…" : "Search Actions…");
+        custom.submit(0, "RGB");
+        assert.ok(custom.texts().includes(name));
+        assert.ok(custom.texts().includes(zh ? `搜尋：${name}` : `Search: ${name}`));
+    });
+}
+
+for (const [n, h, zh] of [[1, 800, false], [2, 568, false], [11, 800, true], [29, 568, true]]) {
+    test(`preferences: page all ${21 + n} actions and retain global toggles`, (t) => {
         const customSearches = sites(n);
         const ui = preferences(t, { customSearches, uiFontSize: 18, language: zh ? "zh-Hant" : "en" }, { x: 0, y: 0, w: 880, h });
         const next = zh ? "下一頁" : "Next";
         const seen = [];
-        for (let page = 1; page <= Math.ceil((19 + n) / 20); page++) {
+        for (let page = 1; page <= Math.ceil((21 + n) / 20); page++) {
             if (page > 1) ui.click(next);
-            if (n > 1) assert.ok(ui.texts().some(text => text.includes(`${page}/${Math.ceil((19 + n) / 20)}`)));
+            assert.ok(ui.texts().some(text => text.includes(`${page}/${Math.ceil((21 + n) / 20)}`)));
             seen.push(...ui.texts().filter(text => text.startsWith("Site ")));
             assert.equal(ui.buttons(zh ? "全部開啟" : "Enable All").length, 1);
         }
@@ -940,10 +976,10 @@ for (const [n, h, zh] of [[1, 800, false], [2, 568, false], [13, 800, true], [31
 test("preferences: follow moves across 20/21 and reset search page with host filtering", (t) => {
     const ui = preferences(t, { customSearches: sites(3) });
     ui.click("↓", 19);
-    assert.equal(ui.settings.actionOrder[20], "custom:1");
-    assert.deepEqual(ui.texts().filter(text => text.startsWith("Site ")), ["Site 1", "Site 3"]);
+    assert.equal(ui.settings.actionOrder[20], "hex_rgb");
+    assert.deepEqual(ui.texts().filter(text => text.startsWith("Site ")), ["Site 1", "Site 2", "Site 3"]);
     ui.click("↑");
-    assert.equal(ui.settings.actionOrder[19], "custom:1");
+    assert.equal(ui.settings.actionOrder[19], "hex_rgb");
     assert.equal(ui.buttons("Previous").length, 0);
     ui.click("Next");
     ui.click("Search Actions…");
@@ -990,12 +1026,12 @@ test("preferences: add edit delete search, preserve invalid drafts and confirm d
     ui.submit(0, "Manual");
     assert.ok(ui.texts().includes("Manual · docs.example.org"));
     ui.click("Actions & Order");
-    assert.ok(ui.texts().includes("Manual"));
+    actionRow(ui, "Manual");
     assert.equal(ui.created, created);
     ui.window.hide();
     ui.spoon.openPreferencesWindow();
     assert.equal(ui.created, created);
-    assert.ok(ui.texts().includes("Manual"));
+    actionRow(ui, "Manual");
     general(ui, 6);
     for (const index of [1, 0]) {
         ui.click("Delete");
@@ -1006,7 +1042,7 @@ test("preferences: add edit delete search, preserve invalid drafts and confirm d
     }
     assert.equal(ui.buttons("Delete").length, 0);
     ui.click("Actions & Order");
-    assert.equal(ui.buttons("On").length, 19);
+    assert.equal(ui.buttons("On").length, 20);
 });
 
 test("preferences: custom searches keep fixed controls, clamp on deletion and reuse unchanged geometry", (t) => {
@@ -1096,9 +1132,10 @@ test("preferences: quick toggles update visible controls and disabled pins witho
     ui.spoon.openPreferencesWindow();
     const quick = title => statusMenu().find(item => item.title === "Quick Toggle Actions").menu.find(item => item.title === title).fn();
     const shown = ui.shown;
+    const row = actionRow(ui, "Site 1");
     quick("Site 1");
     assert.equal(ui.settings.actionEnabled["custom:1"], false);
-    ui.click("On", 19);
+    ui.click("On", row);
     assert.equal(ui.settings.actionEnabled["custom:1"], true);
     general(ui, 7);
     quick("Site 1");
@@ -1143,8 +1180,10 @@ test("backup: export reset import restores shortcuts, search and pins with both 
     ui.submit(0, "Docs");
     ui.submit(0, "https://example.org/search?q={text}");
     ui.click("Actions & Order");
-    ui.click("Off", 19);
-    ui.click("↑", 18);
+    const row = actionRow(ui, "Docs");
+    const original = ui.settings.actionOrder.indexOf("custom:1");
+    ui.click("Off", row);
+    ui.click("↑", row);
     general(ui, 7);
     for (const title of ["Copy", "Docs"]) {
         ui.click("Pin");
@@ -1153,7 +1192,7 @@ test("backup: export reset import restores shortcuts, search and pins with both 
     ui.click("↑");
     const expected = structuredClone(ui.settings);
     assert.deepEqual(expected.pinnedActionIds, ["custom:1", "copy"]);
-    assert.equal(expected.actionOrder[18], "custom:1");
+    assert.equal(expected.actionOrder[original - 1], "custom:1");
     assert.equal(expected.actionEnabled["custom:1"], false);
     assert.equal(expected.enabledShortcuts[0].output, "preview");
     general(ui, 5);
@@ -1172,7 +1211,7 @@ test("backup: export reset import restores shortcuts, search and pins with both 
     await finishCommand();
     assert.deepEqual(ui.settings, expected);
     ui.click("Actions & Order");
-    assert.ok(ui.texts().includes("Docs"));
+    actionRow(ui, "Docs");
 });
 
 test("backup: same-size replacement renews definitions and invalidates pending edits; old backups still load", async (t) => {
@@ -1196,13 +1235,32 @@ test("backup: same-size replacement renews definitions and invalidates pending e
     assert.deepEqual(ui.settings.pinnedActionIds, ["custom:5"]);
     ui.click("Actions & Order");
     assert.equal(ui.created, 1);
-    assert.ok(ui.texts().includes("New") && !ui.texts().includes("Site 1"));
+    actionRow(ui, "New");
+    assert.ok(!ui.texts().includes("Site 1"));
     await load({ actionOrder: ["copy", "paste"], actionEnabled: { copy: false }, excludedApps: ["test.App"] });
     assert.deepEqual(ui.settings.customSearches, []);
     assert.deepEqual(ui.settings.pinnedActionIds, []);
     assert.deepEqual(ui.settings.autoBadgeExcludedApps, ["test.App"]);
     assert.equal(ui.settings.actionEnabled.copy, false);
-    assert.equal(ui.settings.actionOrder.length, 19);
+    assert.equal(ui.settings.actionOrder.length, 21);
+});
+
+test("backup: import preserves the pinned legacy search and its disabled state", async t => {
+    const ui = preferences(t);
+    const finish = mockFileDialog();
+    const legacy = { ...sites(1)[0], name: "Copy Local Time" };
+    const fields = { customSearches: [legacy], pinnedActionIds: [legacy.id], actionOrder: [legacy.id], actionEnabled: { [legacy.id]: false } };
+    hs.osascript = { javascript: async () => ({ success: true, result: JSON.stringify(fields) }) };
+    general(ui, 5);
+    ui.click("Import");
+    finish("/example/legacy.json");
+    await finishCommand();
+    assert.deepEqual(ui.settings.customSearches, [legacy]);
+    assert.deepEqual(ui.settings.pinnedActionIds, [legacy.id]);
+    assert.equal(ui.settings.actionEnabled[legacy.id], false);
+    assert.equal(ui.settings.actionOrder[0], legacy.id);
+    ui.click("Actions & Order");
+    assert.ok(ui.texts().includes("Search: Copy Local Time"));
 });
 
 test("backup: late import cannot replace a newer edit after leaving the page", async (t) => {

@@ -81,7 +81,7 @@ test("template: reject ambiguous, malformed or dynamic destinations", (t) => {
 test("settings: custom search and pins round trip with only valid references", (t) => {
     const roundTrip = settingsRoundTrip(t);
     const legacy = roundTrip({ searchEngineURL: "https://example.org?q=" });
-    assert.equal(legacy.actionOrder.length, 19);
+    assert.equal(legacy.actionOrder.length, 21);
     assert.deepEqual(legacy.customSearches, []);
     assert.deepEqual(legacy.pinnedActionIds, []);
     const other = { ...search, id: "custom:8", name: "Docs" };
@@ -95,7 +95,7 @@ test("settings: custom search and pins round trip with only valid references", (
     assert.deepEqual(saved.customSearches, [search, other]);
     assert.deepEqual(saved.actionOrder.slice(0, 3), ["custom:1", "copy", "openlink"]);
     assert.equal(saved.actionOrder.at(-1), "custom:8");
-    assert.equal(saved.actionOrder.length, 21);
+    assert.equal(saved.actionOrder.length, legacy.actionOrder.length + saved.customSearches.length);
     assert.equal(saved.actionEnabled[search.id], false);
     assert.equal(saved.actionEnabled[other.id], true);
     assert.equal(saved.actionEnabled["custom:2"], undefined);
@@ -365,6 +365,97 @@ test("settings: menu mode defaults to full and stays independent of density", t 
     assert.equal(roundTrip({ uiDensity: "compact" }).menuMode, "full");
     assert.equal(roundTrip({ menuMode: "other" }).menuMode, "full");
     assert.equal(roundTrip({ menuMode: "compact", uiDensity: "standard" }).menuMode, "compact");
+});
+
+test("smart: match only whole RGB selections up to 64 raw code units", t => {
+    const { hexToRGB } = loadSpoon(t).spoon.__test;
+    assert.equal(hexToRGB(" \t#AbC\n"), "rgb(170, 187, 204)");
+    assert.equal(hexToRGB("#FF5733"), "rgb(255, 87, 51)");
+    assert.equal(hexToRGB("#00f".padEnd(64)), "rgb(0, 0, 255)");
+    for (const value of [null, 123, "ABC", "#ABCD", "#FFFFFFFF", "#g00", "color: #fff", "#fff\n#000", "#fff".padStart(65)]) {
+        assert.equal(hexToRGB(value), null);
+    }
+});
+
+function setTimeZone(t, zone) {
+    const original = process.env.TZ;
+    t.after(() => {
+        if (original === undefined) delete process.env.TZ;
+        else process.env.TZ = original;
+    });
+    process.env.TZ = zone;
+}
+
+test("smart: Unix seconds and milliseconds use the local offset at that instant", t => {
+    setTimeZone(t, "UTC");
+    const { unixToLocalTime } = loadSpoon(t).spoon.__test;
+    assert.equal(unixToLocalTime("1000000000".padStart(64)), "2001-09-09 01:46:40 +00:00");
+    assert.equal(unixToLocalTime("4102444799999"), "2099-12-31 23:59:59.999 +00:00");
+    assert.equal(unixToLocalTime("1700000000000"), "2023-11-14 22:13:20.000 +00:00");
+    for (const value of [null, 1700000000, "20261229", "0123456789", "0999999999999", "-1700000000", "1700000000.1",
+        "4102444800", "4102444800000", "t=1700000000", "170000000000", "1700000000".padEnd(65)]) {
+        assert.equal(unixToLocalTime(value), null);
+    }
+    process.env.TZ = "Asia/Taipei";
+    assert.equal(unixToLocalTime(" 1700000000123\n"), "2023-11-15 06:13:20.123 +08:00");
+    process.env.TZ = "America/New_York";
+    assert.equal(unixToLocalTime("1710053999"), "2024-03-10 01:59:59 -05:00");
+    assert.equal(unixToLocalTime("1710054000"), "2024-03-10 03:00:00 -04:00");
+    process.env.TZ = "Asia/Kathmandu";
+    assert.equal(unixToLocalTime("1700000000001"), "2023-11-15 03:58:20.001 +05:45");
+});
+
+test("smart: upgrade appends missing actions once without reenabling anything or losing old names", t => {
+    const roundTrip = settingsRoundTrip(t);
+    const customSearches = ["Copy RGB", "複製 RGB", "copy local time", "複製本地時間"].map((name, i) => ({ ...search, id: `custom:${i + 1}`, name }));
+    const legacy = roundTrip({ customSearches, actionOrder: ["custom:4", "copy"], pinnedActionIds: ["custom:2", "copy"] });
+    const actionOrder = legacy.actionOrder.filter(id => id !== "hex_rgb" && id !== "unix_local");
+    const actionEnabled = Object.fromEntries(actionOrder.map(id => [id, false]));
+    const next = roundTrip({ ...legacy, actionOrder, actionEnabled, customSearches });
+    assert.deepEqual(next.customSearches, customSearches);
+    assert.deepEqual(next.actionOrder, [...actionOrder, "hex_rgb", "unix_local"]);
+    assert.deepEqual(next.actionEnabled, { ...actionEnabled, hex_rgb: false, unix_local: false });
+    assert.deepEqual(next.pinnedActionIds, ["custom:2", "copy"]);
+    assert.deepEqual(roundTrip(next).actionOrder, next.actionOrder);
+});
+
+for (const menuMode of ["full", "compact"]) {
+    test(`smart: ${menuMode} previews only enabled matches and copies once on click`, t => {
+        setTimeZone(t, "UTC");
+        const env = startSpoon(t, { menuMode, pinnedActionIds: ["hex_rgb"] });
+        const titles = text => env.popup(text).filter(item => /^Copy (RGB|Local Time):/.test(item.title));
+        assert.deepEqual(titles("#fff"), []);
+        assert.deepEqual(titles("1700000000"), []);
+        for (const name of ["Copy RGB", "Copy Local Time"]) env.quickActions().find(item => item.title === name).fn();
+        for (const input of ["#fff".padEnd(65), "date 1700000000", "#1234"]) assert.deepEqual(titles(input), []);
+        for (const [input, label, result] of [["#AbC", "Copy RGB", "rgb(170, 187, 204)"],
+            ["1700000000", "Copy Local Time", "2023-11-14 22:13:20 +00:00"]]) {
+            const before = env.board.changeCount;
+            const items = titles(input);
+            assert.deepEqual(items.map(item => item.title), [`${label}: ${result}`]);
+            assert.equal(items[0].shortcut, undefined);
+            assert.equal(env.board.changeCount, before);
+            items[0].fn();
+            assert.equal(env.board.readString(), result);
+            assert.equal(env.board.changeCount, before + 1);
+        }
+        env.board.writeString = () => false;
+        env.popup("#fff")[0].fn();
+        assert.equal(env.notifications.at(-1), "Copy failed");
+        assert.deepEqual(env.openedURLs, []);
+        assert.deepEqual(env.keys, []);
+    });
+}
+
+test("smart: legacy search and conversion stay distinct and executable in Chinese", t => {
+    const env = startSpoon(t, { language: "zh-Hant", customSearches: [{ ...search, name: "複製 RGB" }],
+        actionEnabled: { hex_rgb: true }, pinnedActionIds: [search.id, "hex_rgb"] });
+    const [site, conversion] = env.popup("#fff");
+    assert.equal(site.title, "搜尋：複製 RGB");
+    assert.equal(conversion.title, "複製 RGB：rgb(255, 255, 255)");
+    site.fn();
+    assert.deepEqual(env.openedURLs, ["https://github.com/search?q=%23fff&type=code"]);
+    assert.equal(env.board.changeCount, 0);
 });
 
 function menuLeaves(items) {

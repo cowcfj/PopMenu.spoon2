@@ -55,6 +55,21 @@ function makeController(initial = {}, overrides = {}) {
 
 const urlTemplate = "https://example.org?q={text}";
 
+test("custom search: unchanged legacy conversion names allow template edits, not new collisions", () => {
+    const legacy = { id: "custom:1", name: "Copy RGB", urlTemplate };
+    const actionDefs = [{ id: "hex_rgb", label: "Copy RGB", labelZh: "複製 RGB" },
+        { id: "unix_local", label: "Copy Local Time", labelZh: "複製本地時間" }, { id: "copy", label: "Copy" }];
+    const { controller, state, saves } = makeController({ customSearches: [legacy] }, { actionDefs });
+    const changed = { ...legacy, urlTemplate: "https://docs.example.org/{text}" };
+    assert.deepEqual(controller.saveCustomSearch(changed), { ok: true, id: legacy.id });
+    for (const name of ["COPY RGB", "複製 RGB", "copy local time", "複製本地時間", "Copy"]) {
+        assert.equal(controller.saveCustomSearch({ name, urlTemplate }).error, "duplicate");
+        assert.equal(controller.saveCustomSearch({ ...changed, name }).error, "duplicate");
+    }
+    assert.deepEqual(state.settings.customSearches, [changed]);
+    assert.equal(saves(), 1);
+});
+
 test("custom search: rename preserves identity; deletion removes every reference", () => {
     const { controller: c, state, saves } = makeController();
     assert.equal(typeof c.saveCustomSearch, "function");
