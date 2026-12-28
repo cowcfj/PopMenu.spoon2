@@ -11,11 +11,28 @@ A PopClip-style text selection floating menu plugin (`.spoon2`) for **Hammerspoo
 ## Key Features
 
 - **Mini Floating Badge → Hover Native Menu**: Non-intrusive and never steals focus, with a dual-contrast rim that stays legible on both light and dark backgrounds (3 color themes: Blue / Amber / Noir, plus 3 icon options).
-- **Visual Preferences Window (`UIWebView`)**: Search/filter actions, toggle and reorder items, tune hover delay and auto-hide timeout, manage **apps excluded from the automatic badge** by choosing a running app by name or icon (or entering a Bundle ID manually; the hotkey still works; clipboard fallback uses the global setting), and preview the badge live. System apps remain protected. Settings persist via `hs.userdefaults`.
+- **Native Preferences Window (`hs.ui.window`)**: Search/filter actions, toggle and reorder items, tune hover delay and auto-hide timeout, manage **apps excluded from the automatic badge** by choosing a running app by name or icon (or entering a Bundle ID manually; the hotkey still works; clipboard fallback uses the global setting), and preview the badge live. System apps remain protected. Settings persist via `hs.userdefaults`.
 - **Menu Bar Quick Toggles**: Enable or disable individual actions directly from the menu bar submenu without opening Preferences, or hide the menu bar icon entirely.
 - **Smart Selection Detection**: Reads macOS Accessibility `AXSelectedText` first, and falls back to a brief clipboard polling loop for apps without AX support (every 25 ms, up to 250 ms, restoring the previous clipboard afterward).
 - **Context-Aware Smart Actions**: Automatically shows **Open Link** for URLs, **Send Email** for email addresses, and **Reveal in Finder** for local paths.
 - **macOS Shortcuts Support**: Auto-scans system Shortcuts that accept input; selected shortcuts appear inside a dedicated **macOS Shortcuts** submenu.
+
+## Custom Searches and Pinned Actions
+
+In **Preferences → Appearance & General → Custom Searches**, click **Add**. Enter a unique name (1–40 characters), then a URL template. For example:
+
+| Name | URL template |
+| --- | --- |
+| GitHub Code | `https://github.com/search?q={text}&type=code` |
+| Wikipedia | `https://en.wikipedia.org/wiki/{text}` |
+
+Use HTTPS with a fixed domain and exactly one `{text}` in the path or a query parameter value. Credentials, `#` fragments, and `.` or `..` path segments are not allowed. Only when you run the action does PopMenu trim and encode the selection once: `C++ & JS` becomes `C%2B%2B%20%26%20JS`. Use trusted sites only. Queries may appear in browser history, and templates are stored in plain text in settings and backups. Do not include API keys or private tokens.
+
+Each site starts enabled as a separate action. Google Search and its `S` shortcut stay unchanged. In **Actions & Order**, filter by name or domain, toggle individual actions, and clear the filter to reorder them. Lists over 20 actions are paginated.
+
+In **Appearance & General → Pinned Actions**, click **Pin** to put up to six actions at the top of the menu. Reorder them independently with ↑/↓. Unpinning restores the normal position. Disabled actions keep their slots; contextual actions still require a match. You can pin the entire **macOS Shortcuts** submenu. Without a selection, the usual paste menu is unchanged.
+
+**Backup & Updates** exports searches and pins with your other settings. Import replaces all settings, so older backups without these fields clear searches and pins. Review the destination sites and back up your settings before importing.
 
 ## Available Actions
 
@@ -203,7 +220,7 @@ hs.spoons.use("PopMenu", {
 PopMenu.spoon2/
 ├── spoon.json   # Spoon2 metadata
 ├── init.js      # Core logic, event listeners, actions, and floating badge
-└── prefs.js     # Visual Preferences window HTML/CSS/JS
+└── prefs.js     # Native Preferences window and layout (hs.ui.window)
 ```
 
 ## License
