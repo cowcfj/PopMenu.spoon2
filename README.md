@@ -28,7 +28,7 @@ In **Preferences → Appearance & General → Custom Searches**, click **Add**. 
 
 Use HTTPS with a fixed domain and exactly one `{text}` in the path or a query parameter value. Credentials, `#` fragments, and `.` or `..` path segments are not allowed. Only when you run the action does PopMenu trim and encode the selection once: `C++ & JS` becomes `C%2B%2B%20%26%20JS`. Use trusted sites only. Queries may appear in browser history, and templates are stored in plain text in settings and backups. Do not include API keys or private tokens.
 
-Each site starts enabled as a separate action. Google Search and its `S` shortcut stay unchanged. In **Actions & Order**, filter by name or domain, toggle individual actions, and clear the filter to reorder them. Lists over 20 actions are paginated.
+Each site starts enabled as a separate action. Google Search and its `S` shortcut stay unchanged. In **Actions & Order**, filter by name or domain, toggle individual actions, and clear the filter to reorder them. Scroll the single list with the mouse or trackpad. Drag a handle to the insertion line, hold near either edge to scroll, and release to move or press Esc to cancel. **Scroll Up / Down** and ↑/↓ work without dragging. Hover over ⓘ for help; click to pin or dismiss it.
 
 In **Appearance & General → Pinned Actions**, click **Pin** to put up to six actions at the top of the menu. Reorder them independently with ↑/↓. Unpinning restores the normal position. Disabled actions keep their slots; contextual actions still require a match. You can pin the entire **macOS Shortcuts** submenu. Without a selection, the usual paste menu is unchanged.
 
@@ -54,7 +54,7 @@ All actions can be toggled and reordered individually in the Preferences window 
 | Copy RGB | `#AbC` → `rgb(170, 187, 204)`; also accepts six hex digits after `#` | — | Off |
 | Copy Local Time | Unix seconds or milliseconds → local date, time and UTC offset | — | Off |
 
-Enable either conversion in **Actions & Order** (20 actions per page). The menu previews the result; click to copy it without opening a site or replacing the selection. The entire selection must match after trimming, with at most 64 UTF-16 code units before trimming.
+Enable either conversion in **Actions & Order**. The menu previews the result; click to copy it without opening a site or replacing the selection. The entire selection must match after trimming, with at most 64 UTF-16 code units before trimming.
 
 Timestamps must have 10 digits (seconds) or 13 digits (milliseconds), no leading zero, and fall between `1000000000` seconds inclusive and `4102444800` exclusive. For example, `1700000000123` in Taipei gives `2023-11-15 06:13:20.123 +08:00`. Some phone numbers and IDs also match, so check the date first.
 

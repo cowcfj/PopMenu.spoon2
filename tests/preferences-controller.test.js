@@ -53,6 +53,15 @@ function makeController(initial = {}, overrides = {}) {
     return { controller, state, saves: () => saves };
 }
 
+test("moving an action across the list saves once without changing pins", () => {
+    const order = Array.from({ length: 40 }, (_, i) => `custom:${i + 1}`);
+    const { controller, state, saves } = makeController({ actionOrder: order, pinnedActionIds: ["custom:30"] });
+    controller.moveAction("custom:30", -28);
+    assert.deepEqual(state.settings.actionOrder, [order[0], order[29], ...order.slice(1, 29), ...order.slice(30)]);
+    assert.deepEqual(state.settings.pinnedActionIds, ["custom:30"]);
+    assert.equal(saves(), 1);
+});
+
 const urlTemplate = "https://example.org?q={text}";
 
 test("custom search: unchanged legacy conversion names allow template edits, not new collisions", () => {

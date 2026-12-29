@@ -1,30 +1,26 @@
-const ACTIONS_PER_PAGE = 20;
-
-// Reserve the title bar and window chrome before choosing a row pitch. Prefer
-// a single column; a compact row still has a 24pt control and a 4pt gutter.
-function preferencesLayout(screen, actionCount, settings = {}, position, tab = "actions") {
-    const count = Math.max(8, Math.min(ACTIONS_PER_PAGE, actionCount));
+// Fixed rows share a window. Only the action viewport scrolls; General pages its lists.
+function preferencesLayout(screen, actionCount, settings = {}, position) {
+    // AppKit can abort the host on NaN. HSRect fields need not be own properties.
+    if (!screen || ![screen.x, screen.y, screen.w, screen.h].every(Number.isFinite) || screen.w <= 16 || screen.h <= 16) {
+        screen = { x: 0, y: 0, w: 1440, h: 900 };
+    }
     const size = settings.uiFontSize || 14;
     const density = settings.uiDensity || "auto";
-    const chrome = 158;
+    const chrome = 196;
     const available = screen.h - 16 - chrome;
     const compact = Math.max(28, size + 12);
-    const preferred = density === "compact" ? compact : 36;
-    const minimum = density === "standard" ? 34 : compact;
-    // General needs one wider column for three-way choices, even on short screens.
-    const split = available < count * minimum - 8;
-    const columns = split && tab === "actions" ? 2 : 1;
-    const lines = split ? Math.ceil(count / 2) : count;
-    const pitch = Math.max(26, Math.min(preferred, Math.floor((available + 4) / lines)));
-    const gap = Math.max(2, Math.min(8, pitch - 24));
+    const pitch = density === "standard" ? 38 : density === "compact" ? compact
+        : Math.max(34, Math.min(38, Math.floor(available / Math.max(8, actionCount))));
+    const lines = Math.max(5, Math.min(Math.max(8, actionCount), Math.floor(available / pitch)));
+    const gap = Math.min(8, pitch - 24);
     const rowHeight = pitch - gap;
-    const w = Math.min(screen.w - 16, split ? 1000 + (size - 14) * 26 : 664 + (size - 14) * 28);
-    const h = chrome + lines * pitch - gap;
+    const w = Math.min(screen.w - 16, 746 + (size - 14) * 28);
+    const h = chrome + lines * pitch;
     const origin = (start, total, extent, old) => Math.max(start, Math.min(start + total - extent,
-        old ?? Math.round(start + (total - extent) / 2)));
+        Number.isFinite(old) ? old : Math.round(start + (total - extent) / 2)));
     const x = origin(screen.x, screen.w, w, position?.x);
     const y = origin(screen.y, screen.h, h, position?.y);
-    return { frame: { x, y, w, h }, split, columns, lines, gap, rowHeight, key: [w, h, columns, lines, size, density].join(":") };
+    return { frame: { x, y, w, h }, columns: 1, lines, gap, rowHeight, key: [w, h, lines, gap, rowHeight, size, density].join(":") };
 }
 
 function createPreferencesView(window, controller, commands = {}, layout, navigation = {}) {
@@ -32,7 +28,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const size = initial.settings.uiFontSize;
     const density = initial.settings.uiDensity;
     layout = layout || preferencesLayout(window.getFrame(), initial.actionDefs.length, initial.settings);
-    const { columns, lines, gap, rowHeight } = layout;
+    const { lines, gap, rowHeight } = layout;
     let definitions;
     let actionCount = initial.actionDefs.length;
     const sections = {
@@ -47,6 +43,13 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     };
     const heading = hs.ui.string("");
     const status = hs.ui.string("");
+    const hint = hs.ui.string("");
+    const track = [], insertionLines = [];
+    let shown = false, geometry, measureTimer, drag, wheel = 0, lastWheel = 0, dragHint = "";
+    let hovered = "", pinnedHelp = "", actionItems = [], actionSummary = "";
+    let actionOffset = navigation.actionOffset || 0;
+    let notice = "";
+
     const listRule = HSColor.hex("#00000000");
     const listTitle = hs.ui.string("");
     const rows = [];
@@ -59,9 +62,26 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     let tabs, toolbar, previous, next, enableAll, reset;
     let { tab = "actions", section = "", pageIndex = 0, query = "", shortcuts = null } = navigation;
     let generation = 0;
-    const invalidate = () => { generation++; };
-    window.onHide(invalidate);
-    window.onDestroy?.(invalidate);
+    function clearHelp() {
+        hovered = pinnedHelp = "";
+        showHint();
+    }
+    function showHint() {
+        hint.set(dragHint || hovered || pinnedHelp || notice);
+    }
+    function invalidate() {
+        generation++;
+        cancelDrag();
+        clearHelp();
+    }
+    function retire() {
+        shown = false;
+        resetGeometry();
+        invalidate();
+    }
+    window.onShow(() => { shown = true; prepareGeometry(); });
+    window.onHide(retire);
+    window.onDestroy?.(retire);
     let chinese = initial.settings.language === "zh-Hant";
 
     const t = (en, zh) => chinese ? zh : en;
@@ -207,7 +227,10 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     }
 
     function setStatus(message) {
-        if (tab === "general" && section) status.set(message || "");
+        if (tab === "general" && section) {
+            notice = message || "";
+            showHint();
+        }
     }
 
     async function runCommand(name) {
@@ -226,7 +249,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                     controller.syncShortcutNames(shortcuts);
                     message = t(`Found ${shortcuts.length} input shortcut(s)`, `找到 ${shortcuts.length} 個支援輸入的捷徑`);
                 }
-            } else if (name === "importSettings" && result?.ok) shortcuts = null;
+            } else if (name === "importSettings" && result?.ok) resetNavigation();
             if (result?.canceled) message = t("Canceled", "已取消");
             refresh(result?.error || message);
         } catch (error) {
@@ -238,7 +261,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         invalidate();
         section = next;
         pageIndex = 0;
-        status.set("");
+        notice = "";
         if (section === "behavior") {
             setStatus(initial.openccPath
                 ? `OpenCC: ${initial.openccPath}`
@@ -371,14 +394,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             if (search && ![item.id, item.label, item.labelZh, item.desc, item.descZh]
                 .some((text) => typeof text === "string" && text.toLowerCase().includes(search))) return [];
             const enabled = settings.actionEnabled[item.id] !== false;
-            const move = (delta) => {
-                controller.moveAction(item.id, delta);
-                pageIndex = Math.floor((index + delta) / Math.min(ACTIONS_PER_PAGE, rows.length));
-                refresh();
-            };
+            const move = delta => moveTo(item.id, index, index + delta);
             return [{
                 label: t(item.label, item.labelZh || item.label),
                 number: String(index + 1), id: item.id, icon: item.icon, enabled,
+                help: item.group === "custom" ? `${t(item.label, item.labelZh)} · ${item.desc}` : t(item.desc, item.descZh || item.desc),
                 setEnabled(value) {
                     if (enabled === value) return;
                     controller.setActionEnabled(item.id, value);
@@ -392,14 +412,26 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         });
     }
 
+    function moveTo(id, from, to) {
+        if (query || from === to || to < 0 || to >= actionItems.length) return;
+        controller.moveAction(id, to - from);
+        actionOffset = Math.min(to, Math.max(actionOffset, to - lines + 1));
+        refresh();
+    }
+
+    function resetNavigation() {
+        query = "";
+        actionOffset = 0;
+        shortcuts = null;
+    }
+
     function openTab(name) {
         tab = name;
-        query = "";
         openSection("");
     }
 
     function searchActions() {
-        if (query) { openTab("actions"); return; }
+        if (query) { query = ""; actionOffset = 0; refresh(); return; }
         const request = ++generation;
         hs.ui.textPrompt(t("Search actions", "搜尋動作"))
             .defaultText("")
@@ -407,7 +439,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             .onButton((index, text) => {
                 if (request !== generation || index !== 0) return;
                 query = typeof text === "string" ? text.trim() : "";
-                pageIndex = 0;
+                actionOffset = 0;
                 refresh();
             }).show();
     }
@@ -419,7 +451,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             .onButton((index) => {
                 if (request !== generation || index !== 0) return;
                 controller.resetPreferences();
-                shortcuts = null;
+                resetNavigation();
                 openTab(tab);
             }).show();
     }
@@ -506,67 +538,96 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     try { blank = tile.imageFromCanvas(); } finally { tile.destroy(); }
     const sectionSymbols = ["globe", "paintpalette", "cursorarrow.click", "square.stack.3d.up", "app.badge", "arrow.triangle.2.circlepath", "magnifyingglass", "pin"];
     const arrowFont = HSFont.system(Math.max(16, size), "semibold");
-    const switchWidth = size * 2 + (columns === 2 ? 24 : 36);
+    const switchWidth = size * 2 + 36;
     const optionWidth = Math.max(96, size * 6 + 12);
-    const showNumbers = columns === 1 || layout.frame.w >= 920;
+    function helpButton(height) {
+        const title = hs.ui.string("");
+        const info = HSImage.fromSymbol("info.circle");
+        const image = info && HSImage.fromSymbol("info.circle");
+        const bounds = { w: image ? 36 : 60, h: height };
+        let text = "";
+        const pin = () => {
+            if (!text || drag) return;
+            pinnedHelp = pinnedHelp === text ? "" : text;
+            showHint();
+        };
+        window.zstack(() => {
+            window.button(title).font(HSFont.system(12)).foregroundColor(image ? "clear" : ink)
+                .fill("clear").frame(bounds).onClick(pin);
+            if (image) window.image(image).resizable().aspectRatio("fit").frame({ w: 18, h: 18 });
+            window.rectangle().fill("#00000004").frame(bounds).onHover(over => {
+                if (!text || drag) return;
+                if (over) hovered = text;
+                else if (hovered === text) hovered = "";
+                showHint();
+            }).onClick(pin);
+        }).frame(bounds);
+        return value => {
+            text = value || "";
+            title.set(text ? t("Help", "說明") : "");
+            if (image && blank) image.set(text ? info : blank);
+        };
+    }
+
     function buildRow(index) {
+        const grip = hs.ui.string("");
         const number = hs.ui.string("");
         const name = hs.ui.string("");
         const detail = hs.ui.string("");
         const height = Math.min(28, rowHeight);
         const icon = HSImage.fromSymbol("circle");
-        let lastIcon, switches, options, arrows, triple;
+        let lastIcon, switches, options, arrows, triple, help;
         let threeWay = false;
         window.hstack(() => {
-            if (showNumbers) window.text(number).font(controlFont).opacity(0.72).frame({ w: 22 });
+            window.text(grip).font(HSFont.system(20)).opacity(0.72).frame({ w: 32, h: height });
+            window.text(number).font(controlFont).opacity(0.72).frame({ w: 32 });
             if (icon) window.image(icon).resizable().aspectRatio("fit").frame({ w: 18, h: 18 });
-            if (columns === 1 && index === 3) {
+            if (index === 3) {
                 window.zstack(() => {
                     window.text(name).font(labelFont);
                     window.text(listTitle).font(HSFont.system(size, "semibold"));
                 });
             } else window.text(name).font(labelFont);
+            help = helpButton(height);
             window.spacer();
             window.hstack(() => {
-                if (columns === 1) {
-                    // Keep all groups right-aligned without a second flexible spacer.
-                    const leading = index < 5 ? optionWidth : 0;
-                    const bounds = { w: leading + 2 * optionWidth, h: height };
-                    const inset = 2 * (optionWidth - switchWidth);
-                    const option = i => threeWay ? triple.press[i + 1]() : options.press[i]();
-                    window.zstack(() => {
-                        if (leading) triple = segmentedControl(optionWidth, height, controlFont, true, 3);
-                        window.hstack(() => {
-                            // Numeric values and three-way choices never occupy a row together.
-                            if (leading) window.text(detail).font(controlFont).frame({ w: leading });
-                            options = segmentedControl(optionWidth, height, controlFont, true);
-                        }).spacing(0).frame(bounds);
-                        window.hstack(() => {
-                            window.rectangle().fill("clear").frame({ w: leading + inset, h: height });
-                            switches = segmentedControl(switchWidth, height, controlFont, true);
-                        }).spacing(0).frame(bounds);
-                        // Split once at every visible edge or divider, including the narrow switches.
-                        hitStrip(height, [
-                            ...(leading ? [[leading, triple.press[0]]] : []),
-                            [inset, () => option(0)],
-                            [optionWidth - inset, () => tab === "actions" ? switches.press[0]() : option(0)],
-                            [optionWidth - switchWidth, () => tab === "actions" ? switches.press[0]() : option(1)],
-                            [switchWidth, () => tab === "actions" ? switches.press[1]() : option(1)],
-                        ]);
-                    }).frame(bounds);
-                } else {
-                    switches = segmentedControl(switchWidth, height);
-                }
+                // Keep all groups right-aligned without a second flexible spacer.
+                const leading = index < 5 ? optionWidth : 0;
+                const bounds = { w: leading + 2 * optionWidth, h: height };
+                const inset = 2 * (optionWidth - switchWidth);
+                const option = i => threeWay ? triple.press[i + 1]() : options.press[i]();
+                window.zstack(() => {
+                    if (leading) triple = segmentedControl(optionWidth, height, controlFont, true, 3);
+                    window.hstack(() => {
+                        // Numeric values and three-way choices never occupy a row together.
+                        if (leading) window.text(detail).font(controlFont).frame({ w: leading });
+                        options = segmentedControl(optionWidth, height, controlFont, true);
+                    }).spacing(0).frame(bounds);
+                    window.hstack(() => {
+                        window.rectangle().fill("clear").frame({ w: leading + inset, h: height });
+                        switches = segmentedControl(switchWidth, height, controlFont, true);
+                    }).spacing(0).frame(bounds);
+                    // Split once at every visible edge or divider, including the narrow switches.
+                    hitStrip(height, [
+                        ...(leading ? [[leading, triple.press[0]]] : []),
+                        [inset, () => option(0)],
+                        [optionWidth - inset, () => tab === "actions" ? switches.press[0]() : option(0)],
+                        [optionWidth - switchWidth, () => tab === "actions" ? switches.press[0]() : option(1)],
+                        [switchWidth, () => tab === "actions" ? switches.press[1]() : option(1)],
+                    ]);
+                }).frame(bounds);
                 arrows = segmentedControl(40, height, arrowFont);
             }).spacing(14);
-        }).spacing(columns === 2 || size === 12 ? 4 : 7).frame({ w: "fill", h: rowHeight });
+        }).spacing(size === 12 ? 4 : 7).frame({ w: "fill", h: rowHeight });
         rows.push((item) => {
             const action = !!item?.number;
+            grip.set(action && !query ? "⠿" : "");
+            help(item?.help);
             number.set(item?.number || "");
             name.set(item?.label || "");
             if (index === 2) listRule.set(item?.divider ? "#808A9D66" : "clear");
             if (index === 3) listTitle.set(item?.heading || "");
-            const symbol = item?.id || (item && !section ? sectionSymbols[index] : "");
+            const symbol = item?.id || (item && tab === "general" && !section ? sectionSymbols[index] : "");
             if (icon && symbol !== lastIcon) {
                 const image = action ? item.icon?.() || HSImage.fromSymbol("square.dashed")
                     : symbol && HSImage.fromSymbol(symbol);
@@ -591,24 +652,226 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         });
     }
 
+    // Measure our own AX labels after native layout. Never assume a title-bar height.
+    const app = hs.application.matchingBundleID("net.tenshu.Hammerspoon-2");
+    const windowTitle = () => t("PopMenu Preferences", "PopMenu 偏好設定");
+    function resetGeometry() {
+        measureTimer?.stop();
+        measureTimer = geometry = null;
+        wheel = 0;
+        cancelDrag();
+    }
+
+    function fallback() {
+        resetGeometry();
+        notice = t("Use Scroll Up / Down and the arrows. Check Accessibility permission.",
+            "無法定位動作列，請用往上／往下與排序箭頭，並確認輔助使用權限。");
+        showHint();
+    }
+
+    function measure() {
+        const win = hs.ax.applicationElement(app)?.attributeValue("AXWindows")?.find(el => el.attributeValue("AXTitle") === windowTitle());
+        if (!win) return fallback();
+        const markers = [];
+        function visit(el) {
+            if (el.attributeValue("AXRole") === "AXStaticText") {
+                const value = el.attributeValue("AXValue");
+                if (query ? !/^\d+$/.test(value) : value !== "⠿") return;
+                const pos = el.attributeValue("AXPosition"), size = el.attributeValue("AXSize");
+                if (pos && size) markers.push({ x: pos.x + size.w / 2, y: pos.y + size.h / 2 });
+            } else for (const child of el.children() || []) visit(child);
+        }
+        visit(win);
+        markers.sort((a, b) => a.y - b.y);
+        const count = Math.min(lines, actionItems.length);
+        if (markers.length !== count || count < 2) return fallback();
+        const pitch = (markers[count - 1].y - markers[0].y) / (count - 1);
+        if (Math.abs(pitch - (rowHeight + gap)) > 2 || markers.some((m, i) =>
+            Math.abs(m.y - markers[0].y - pitch * i) > 2 || Math.abs(m.x - markers[0].x) > 2)) return fallback();
+        const frame = window.getFrame();
+        geometry = { grip: markers[0].x - frame.x, top: markers[0].y - frame.y - pitch / 2, pitch, count, w: frame.w, h: frame.h };
+    }
+
+    function prepareGeometry() {
+        resetGeometry();
+        if (!shown || tab !== "actions") return;
+        notice = query ? "" : t("Drag a handle to reorder. Hold near an edge to scroll. Esc cancels.",
+            "拖曳左側把手排序，靠近上下邊緣可連續捲動，按 Esc 取消。");
+        showHint();
+        if (query && actionItems.length <= lines) return;
+        try {
+            if (!app || !commands.hasEventWatcher?.() || !hs.permissions.checkAccessibility()) return fallback();
+            const timer = hs.timer.doAfter(0.15, () => {
+                if (timer !== measureTimer || !shown) return;
+                measureTimer = null;
+                try { measure(); } catch (_) { fallback(); }
+            });
+            measureTimer = timer;
+        } catch (_) { fallback(); }
+    }
+
+    // A window hit suppresses PopMenu's selection detector, even outside the list.
+    function hit(point, requireFocus = false) {
+        if (!shown || !point || !app) return null;
+        const f = window.getFrame();
+        const x = point.x - f.x, y = point.y - f.y;
+        if (x < 0 || y < 0 || x >= f.w || y >= f.h) return null;
+        const top = hs.window.windowAtPoint(new HSPoint(point.x, point.y));
+        if (!top || top.pid !== app.pid || top.title !== windowTitle() || top.isMinimized || top.isVisible === false) return null;
+        if (requireFocus && (!top.isFocused || hs.application.frontmost()?.pid !== app.pid)) return null;
+        if (!geometry || tab !== "actions") return {};
+        if (f.w !== geometry.w || f.h !== geometry.h) { prepareGeometry(); return {}; }
+        const row = (y - geometry.top) / geometry.pitch;
+        if (x < 12 || x >= f.w - 12 || row < 0 || row >= geometry.count) return {};
+        return { index: actionOffset + Math.floor(row), gap: Math.round(row),
+            grip: !query && Math.abs(x - geometry.grip) <= 16,
+            edge: row < 0.72 ? -1 : row > geometry.count - 0.72 ? 1 : 0 };
+    }
+
+    function cancelDrag() {
+        if (!drag) return;
+        drag.timer?.stop();
+        drag = null;
+        dragHint = "";
+        insertionLines.forEach(line => line.set("clear"));
+        showHint();
+    }
+
+    function aim(target) {
+        const absoluteGap = actionOffset + target.gap;
+        drag.edge = target.edge;
+        drag.to = absoluteGap > drag.from ? absoluteGap - 1 : absoluteGap;
+        insertionLines.forEach((line, i) => line.set(i === target.gap ? accent : "clear"));
+        dragHint = `${drag.from + 1} → ${drag.to + 1} · ${t("Release to move, Esc to cancel", "放開套用，Esc 取消")} · ${drag.label}`;
+        showHint();
+    }
+
+    function startDrag() {
+        clearHelp();
+        const current = drag;
+        current.timer = hs.timer.doEvery(0.14, () => {
+            if (current !== drag) return;
+            try {
+                const target = hit(hs.mouse.absolutePosition(), true);
+                if (target?.gap === undefined || !hs.eventtap.checkMouseButtons().left) return cancelDrag();
+                if (target.edge && target.edge === current.edge && scroll(target.edge)) aim(target);
+            } catch (_) { fallback(); }
+        });
+    }
+
+    function handleEvent(event) {
+        if (!shown) return false;
+        const ET = hs.eventtap.eventTypes;
+        const code = event.code;
+        try {
+            if (code === ET.keyDown || code === ET.rightMouseDown) {
+                if (code === ET.rightMouseDown || event.keyCode === 53) cancelDrag();
+                return false;
+            }
+            if (code === ET.scrollWheel) {
+                if (drag || tab !== "actions" || hit(event.location)?.gap === undefined) return false;
+                const delta = event.scrollingDeltaY;
+                if (!Number.isFinite(delta) || !delta) return false;
+                const now = hs.timer.secondsSinceEpoch();
+                if (now - lastWheel > 0.25 || Math.sign(delta) !== Math.sign(wheel)) wheel = 0;
+                lastWheel = now;
+                wheel += delta;
+                const steps = Math.trunc(wheel);
+                wheel -= steps;
+                // macOS already applied the device preference; content and list indices move oppositely.
+                if (steps) scroll(-Math.max(-3, Math.min(3, steps)));
+                return true;
+            }
+            const p = event.location;
+            if (code === ET.leftMouseDown) {
+                cancelDrag();
+                const target = hit(p);
+                if (target?.grip) {
+                    const { settings } = controller.getPreferencesSnapshot();
+                    const { id, label } = actionItems[target.index];
+                    drag = { id, label, from: target.index, origin: p, settings, order: [...settings.actionOrder] };
+                }
+                return !!target;
+            }
+            if (!drag) return false;
+            const target = hit(p, true);
+            if (target?.gap === undefined) { cancelDrag(); return true; }
+            if (code === ET.leftMouseDragged) {
+                if (!drag.timer) {
+                    if (Math.hypot(p.x - drag.origin.x, p.y - drag.origin.y) < 4) return true;
+                    startDrag();
+                }
+                aim(target);
+            } else if (code === ET.leftMouseUp) {
+                if (drag.timer) aim(target);
+                const { timer, id, from, to, settings, order } = drag;
+                cancelDrag();
+                if (timer && settings === controller.getPreferencesSnapshot().settings && order[from] === id &&
+                    order.length === settings.actionOrder.length && order.every((item, i) => item === settings.actionOrder[i])) {
+                    moveTo(id, from, to);
+                }
+            }
+            return true;
+        } catch (_) { fallback(); return false; }
+    }
+
+    function scroll(delta) {
+        const nextOffset = Math.max(0, Math.min(actionOffset + delta, actionItems.length - lines));
+        if (nextOffset === actionOffset) return false;
+        actionOffset = nextOffset;
+        clearHelp();
+        paintActions();
+        return true;
+    }
+
+    function paintActions() {
+        const total = actionItems.length;
+        const end = Math.min(total, actionOffset + lines);
+        rows.forEach((render, i) => render(actionItems[actionOffset + i]));
+        previous(actionOffset ? t("Scroll Up", "往上") : "", () => scroll(-1));
+        next(end < total ? t("Scroll Down", "往下") : "", () => scroll(1));
+        status.set(total ? `${actionOffset + 1}–${end} / ${total} · ${actionSummary}` : actionSummary);
+        const first = Math.floor(track.length * actionOffset / total);
+        const last = Math.ceil(track.length * end / total);
+        track.forEach((bar, i) => bar.set(total <= lines ? "clear" : i >= first && i < last ? accent : neutral));
+    }
+
     function refresh(message) {
         const { settings, actionDefs } = controller.getPreferencesSnapshot();
-        const needsColumns = layout.split && (tab === "actions") !== (columns === 2);
-        if (commands.relayout && (needsColumns || actionCount !== actionDefs.length || size !== settings.uiFontSize || density !== settings.uiDensity)) {
-            if (commands.relayout({ tab, section, pageIndex, query, shortcuts, message }) !== false) return;
+        resetGeometry();
+        clearHelp();
+        if (commands.relayout && (actionCount !== actionDefs.length || size !== settings.uiFontSize || density !== settings.uiDensity)) {
+            if (commands.relayout({ tab, section, pageIndex, query, actionOffset, shortcuts, message: message ?? notice }) !== false) return;
         }
         actionCount = actionDefs.length;
         definitions = new Map(actionDefs.map(item => [item.id, item]));
-        if (message !== undefined) setStatus(message);
         chinese = settings.language === "zh-Hant";
+        if (message !== undefined) setStatus(message);
         const actions = tab === "actions";
         tabs([t("Actions & Order", "動作與排序"), () => openTab("actions"), actions ? accent : neutral],
             [t("Appearance & General", "外觀與一般設定"), () => openTab("general"), actions ? neutral : accent]);
         heading.set(section ? t(...sections[section]) : "");
         reset(t("Reset Defaults", "重設預設"), confirmReset);
-        const source = actions ? actionRows(settings) : settingsRows(settings);
+        if (actions) {
+            toolbar(query ? t("Clear Search", "清除搜尋") : t("Search Actions…", "搜尋動作…"), searchActions);
+            enableAll(t("Enable All", "全部開啟"), () => { controller.enableAllActions(); refresh(); }, accent);
+            actionItems = actionRows(settings);
+            actionOffset = Math.max(0, Math.min(actionOffset, actionItems.length - lines));
+            const count = actionItems.filter(item => item.enabled).length;
+            actionSummary = !actionItems.length ? t("No matching actions", "沒有符合的動作")
+                : query ? t(`${actionItems.length} matches`, `找到 ${actionItems.length} 項`)
+                : t(`${count} enabled`, `已啟用 ${count} 項`);
+            paintActions();
+            prepareGeometry();
+            return;
+        }
+        track.forEach(bar => bar.set("clear"));
+        status.set("");
+        enableAll("");
+        toolbar(section ? t("← General", "← 返回") : "", () => openSection(""));
+        const source = settingsRows(settings);
         const pinned = listHeader(settings);
-        const capacity = actions ? Math.min(ACTIONS_PER_PAGE, rows.length) : rows.length - pinned.length;
+        const capacity = lines - pinned.length;
         const pages = Math.max(1, Math.ceil(source.length / capacity));
         pageIndex = Math.min(pageIndex, pages - 1);
         const start = pageIndex * capacity;
@@ -617,17 +880,6 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const turnPage = delta => { invalidate(); pageIndex += delta; refresh(); };
         previous(pageIndex > 0 ? t("Previous", "上一頁") : "", () => turnPage(-1));
         next(pageIndex + 1 < pages ? t("Next", "下一頁") : "", () => turnPage(1));
-        if (actions) {
-            toolbar(query ? t("Clear Search", "清除搜尋") : t("Search Actions…", "搜尋動作…"), searchActions);
-            enableAll(t("Enable All", "全部開啟"), () => { controller.enableAllActions(); refresh(); }, accent);
-            const count = source.filter((item) => item.enabled).length;
-            const summary = query ? (source.length ? t(`${source.length} matches`, `找到 ${source.length} 項`) : t("No matching actions", "沒有符合的動作"))
-                : t(`${count} of ${source.length} enabled`, `已啟用 ${count} / ${source.length} 項`);
-            status.set(pages > 1 ? `${pageIndex + 1}/${pages} · ${summary}` : summary);
-        } else {
-            enableAll("");
-            toolbar(section ? t("← General", "← 返回") : "", () => openSection(""));
-        }
     }
 
     const divider = (color = "#808A9D66") => window.rectangle().fill(color).frame({ w: "fill", h: 1 });
@@ -640,22 +892,30 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         }).spacing(8).frame({ w: "fill" });
         divider();
         window.hstack(() => {
-            for (let column = 0; column < columns; column++) {
-                if (column) window.rectangle().fill("#808A9D66").frame({ w: 1, h: lines * (rowHeight + gap) - gap });
-                window.vstack(() => {
-                    for (let i = 0; i < lines; i++) {
-                        // Fixed headers reserve one row for a separator above the list.
-                        if (columns === 1 && i === 2) {
-                            window.zstack(() => {
-                                divider(listRule);
-                                buildRow(rows.length);
-                            }).frame({ w: "fill", h: rowHeight });
-                        } else buildRow(rows.length);
-                    }
-                }).spacing(gap).frame({ w: "fill" });
-            }
-        }).spacing(12).frame({ w: "fill" });
+            window.vstack(() => {
+                for (let i = 0; i <= lines; i++) {
+                    const line = HSColor.hex("#00000000");
+                    insertionLines.push(line);
+                    window.rectangle().fill(line).frame({ w: "fill", h: 2 });
+                    if (i === lines) break;
+                    if (i === 2) {
+                        window.zstack(() => {
+                            divider(listRule);
+                            buildRow(i);
+                        }).frame({ w: "fill", h: rowHeight });
+                    } else buildRow(i);
+                }
+            }).spacing((gap - 2) / 2).frame({ w: "fill" });
+            window.vstack(() => {
+                for (let i = 0; i < lines * 2; i++) {
+                    const bar = HSColor.hex("#00000000");
+                    track.push(bar);
+                    window.rectangle().fill(bar).frame({ w: 4, h: (rowHeight + gap) / 2 });
+                }
+            }).spacing(0).frame({ w: 4 });
+        }).spacing(8).frame({ w: "fill" });
         divider();
+        window.text(hint).font(controlFont).frame({ w: "fill", h: 42 });
         window.hstack(() => {
             window.text(status).font(controlFont).frame({ w: "fill" });
             previous = button();
@@ -663,10 +923,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             enableAll = button();
             reset = button();
         }).spacing(8).frame({ w: "fill" });
-    }).spacing(9).padding(14);
+    }).spacing(7).padding(14);
 
     refresh(navigation.message);
-    return { layoutKey: layout.key, refresh, resetTransient: () => openTab("actions") };
+    return { layoutKey: layout.key, refresh, handleEvent, cancelDrag,
+        resetTransient: () => { resetNavigation(); openTab("actions"); } };
 }
 
 module.exports = { createPreferencesView, preferencesLayout };

@@ -5,7 +5,7 @@ const spoonPath = require.resolve("../PopMenu.spoon2/init.js");
 
 // HSUIWindow is a single builder: modifiers apply to the current element, not a saved view.
 function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }, controller) {
-    const previous = { hs: globalThis.hs, HSColor: globalThis.HSColor, HSFont: globalThis.HSFont, HSImage: globalThis.HSImage, HSSize: globalThis.HSSize };
+    const previous = { hs: globalThis.hs, HSColor: globalThis.HSColor, HSFont: globalThis.HSFont, HSImage: globalThis.HSImage, HSSize: globalThis.HSSize, HSPoint: globalThis.HSPoint };
     const cached = require.cache[spoonPath];
     delete require.cache[spoonPath];
     const signal = (value) => ({ value, set(next) { this.value = next; } });
@@ -28,17 +28,18 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
     let window = {
         titled() { return this; }, windowTitle() { return this; }, closable() { return this; },
         miniaturizable() { return this; }, allowResize() { return this; }, allowKeyboardFocus() { return this; },
-        level() { return this; }, onHide(fn) { this.didHide = fn; return this; },
+        level() { return this; }, onShow(fn) { this.didShow = fn; return this; }, onHide(fn) { this.didHide = fn; return this; },
         vstack(fn) { return stack("vertical", fn); }, hstack(fn) { return stack("horizontal", fn); },
         button(label) { return add("button", label); }, text(label) { return add("text", label); },
         rectangle() { return add("rectangle"); }, spacer() { return add("spacer"); },
+        onHover(fn) { current.hover = fn; return this; },
         onClick(fn) { current.press = fn; return this; }, frame(size) { current.size = size; return this; },
         fill(color) { current.fill = color; return this; }, cornerRadius(radius) { current.radius = radius; return this; },
         spacing(n) { current.gap = n; return this; }, padding(n) { current.padding = n; return this; },
         image(icon) { return add("image", icon); }, resizable() { return this; }, aspectRatio() { return this; },
         zstack(fn) { return stack("layer", fn); },
         font(size) { current.font = size; return this; }, foregroundColor() { return this; }, opacity() { return this; },
-        getFrame() { return ui.frame; }, show() { ui.shown++; return this; }, hide() { ui.hidden++; this.didHide?.(); },
+        getFrame() { return ui.frame; }, show() { ui.shown++; this.didShow?.(); return this; }, hide() { ui.hidden++; this.didHide?.(); },
         onDestroy(fn) { this.didDestroy = fn; return this; },
         destroy() { ui.destroyed++; this.didDestroy?.(); },
     };
@@ -71,7 +72,7 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
                 elements.length = 0;
                 ui.created++;
                 ui.frame = frame;
-                window = { ...window, didHide: null, didDestroy: null };
+                window = { ...window, didShow: null, didHide: null, didDestroy: null };
                 ui.window = window;
                 return window;
             }, string: signal,
@@ -94,6 +95,14 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
     });
     ui.children = (parent) => elements.filter((node) => node.parent === parent);
     ui.nodes = (kind) => elements.filter((node) => node.kind === kind && node.label.value);
+    ui.icons = () => ui.nodes("image").filter(n => n.label.value !== "info.circle");
+    ui.help = (index = 0) => {
+        const button = (ui.buttons("Help")[index] || ui.buttons("說明")[index]);
+        assert.ok(button, `Missing help button ${index}`);
+        const hit = ui.children(button.parent).at(-1);
+        assert.ok(hit.hover && hit.press);
+        return hit;
+    };
     ui.texts = () => ui.nodes("text").map((n) => n.label.value);
     ui.dividers = () => elements.filter(n => n.kind === "rectangle" && n.size?.w === "fill" && n.size.h === 1
         && (n.fill.value ?? n.fill) !== "clear");
@@ -115,46 +124,40 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
     return ui;
 }
 
-test("preferences: one page also fits a registry with 20 actions, with no Smart suffix", (t) => {
-    const actionDefs = Array.from({ length: 20 }, (_, i) => ({ id: String(i), label: `Action ${i + 1}`, smart: i < 3 }));
-    const settings = { language: "en", uiFontSize: 14, actionOrder: actionDefs.map((a) => a.id), actionEnabled: {} };
-    const ui = preferences(t, {}, undefined, { getPreferencesSnapshot: () => ({ settings, actionDefs }),
-        setActionEnabled(id, enabled) { settings.actionEnabled[id] = enabled; } });
-    assert.deepEqual(ui.texts().filter((s) => /^Action /.test(s)), actionDefs.map((a) => a.label));
-    assert.equal(ui.buttons("Off").length, 20);
-    assert.equal(ui.buttons("↑").length, 19);
-    assert.equal(ui.buttons("↓").length, 19);
+const smallScreen = { x: 0, y: 25, w: 880, h: 568 };
+const thirteenRows = { ...smallScreen, h: 654 };
+
+function numbers(ui) {
+    return ui.texts().filter(s => /^\d+$/.test(s)).map(Number);
+}
+
+function assertActionList(ui) {
+    const visible = numbers(ui);
+    assert.equal(visible[0], 1);
+    assert.ok(visible.length >= 8);
+    assert.equal(ui.buttons("On").length + ui.buttons("開啟").length, visible.length);
     assert.equal(ui.buttons("Next").length + ui.buttons("Previous").length, 0);
-    assert.ok(!ui.texts().includes("Actions"));
-    ui.click("Off");
-    assert.equal(settings.actionEnabled["0"], false);
-    assert.equal(ui.buttons("On").length, 20);
-});
+}
 
 for (const h of [800, 568]) {
-    test(`preferences: all production rows have nonzero space at ${h}pt usable height`, (t) => {
+    test(`preferences: visible rows retain full controls on one column at ${h}pt`, t => {
         const ui = preferences(t, { language: "zh-Hant", uiFontSize: 18 }, { x: -1280, y: 25, w: 1280, h });
-        assert.equal(ui.buttons("開啟").length, 20);
-        assert.equal(ui.buttons("↑").length, 19);
-        assert.equal(ui.buttons("↓").length, 20);
-        assert.ok(ui.texts().includes("開啟連結") && ui.texts().includes("macOS 捷徑"));
-        assert.ok(!ui.texts().some((s) => /情境自動|^動作$|^已(開啟|關閉)$/.test(s)));
+        assertActionList(ui);
+        assert.equal(ui.buttons("↑").length, numbers(ui).length - 1);
+        assert.equal(ui.buttons("↓").length, numbers(ui).length);
+        assert.ok(!ui.texts().some(s => /情境自動|^動作$|^已(開啟|關閉)$/.test(s)));
         assert.ok(ui.frame.y >= 25 && ui.frame.y + ui.frame.h <= h + 25);
         assert.ok(ui.frame.x >= -1280 && ui.frame.x + ui.frame.w <= 0);
-        const columns = new Map();
-        for (const button of ui.buttons("開啟")) {
-            let row = button.parent;
-            while (row && row.size?.w !== "fill") row = row.parent;
-            assert.ok(row.size?.h >= 24, `Collapsed row: ${row.size?.h}`);
-            const column = row.parent;
-            columns.set(column, (columns.get(column) || 0) + row.size.h + (column.gap || 0));
-        }
-        for (const height of columns.values()) assert.ok(height + 90 <= ui.frame.h, `Rows need ${height}pt before toolbar and title`);
-        ui.click("↓", 9);
-        assert.deepEqual(ui.settings.actionOrder.slice(9, 11), ["easydict", "bob"]);
+        for (const button of ui.buttons("開啟")) assert.ok(button.size.h >= 24);
+        assert.equal(ui.help().size.w, 36);
+        assert.ok(ui.help().size.h <= ui.buttons("開啟")[0].size.h);
+        const row = actionRow(ui, "Bob 翻譯");
+        ui.click("↓", row);
+        const index = ui.settings.actionOrder.indexOf("bob");
+        assert.equal(ui.settings.actionOrder[index - 1], "easydict");
         assert.ok(ui.texts().indexOf("Easydict 翻譯") < ui.texts().indexOf("Bob 翻譯"));
-        ui.click("↑", 9);
-        assert.deepEqual(ui.settings.actionOrder.slice(9, 11), ["bob", "easydict"]);
+        ui.click("↑", ui.buttons("↑").length - (numbers(ui).at(-1) - index));
+        assert.equal(ui.settings.actionOrder[index - 1], "bob");
     });
 }
 
@@ -164,17 +167,17 @@ test("preferences: search keeps matching rows and does not move hidden actions",
     ui.submit(0, "  貼上  ");
     assert.ok(ui.texts().includes("Paste") && ui.texts().includes("Paste as Plain Text"));
     assert.ok(!ui.texts().includes("Cut"));
-    assert.equal(ui.nodes("image").length, 2);
+    assert.equal(ui.icons().length, 2);
     assert.equal(ui.buttons("↓").length + ui.buttons("↑").length, 0);
     ui.click("Off");
     assert.equal(ui.settings.actionEnabled.paste, false);
     assert.deepEqual(ui.settings.actionOrder.slice(0, 3), ["paste", "copy", "cut"]);
     ui.click("Clear Search");
-    assert.equal(ui.buttons("↓").length, 20);
+    assert.equal(ui.buttons("↓").length, numbers(ui).length);
     ui.click("Search Actions…");
     ui.submit(0, "zz-not-found");
     assert.ok(ui.texts().some((text) => /no matching actions/i.test(text)));
-    assert.equal(ui.nodes("image").length, 0);
+    assert.equal(ui.icons().length, 0);
     ui.click("Clear Search");
     assert.ok(ui.texts().includes("Cut"));
 });
@@ -298,24 +301,24 @@ test("preferences: reuses the native window, resets navigation, persists order a
     assert.equal(ui.hidden, 1);
     assert.equal(ui.destroyed, 0);
     assert.ok(ui.texts().indexOf("貼上") < ui.texts().indexOf("複製"));
-    assert.equal(ui.buttons("關閉").length, 20);
+    assertActionList(ui);
     ui.spoon.stop();
     assert.equal(ui.destroyed, 1);
 });
 
 
-test("preferences: automatic density uses available height before splitting, compact keeps text legible", () => {
+test("preferences: automatic density uses available height before scrolling, compact keeps text legible", () => {
     const at = (h, uiDensity, uiFontSize = 14) => preferencesLayout({ x: 0, y: 25, w: 1280, h }, 19, { uiDensity, uiFontSize });
     const standard = at(988, "standard");
     const compact = at(988, "compact");
     assert.ok(standard.frame.h - compact.frame.h >= 130);
     assert.equal(at(700, "auto").columns, 1);
-    assert.equal(at(568, "auto").columns, 2);
+    assert.equal(at(568, "auto").columns, 1);
     assert.ok(at(988, "compact", 18).rowHeight >= 24);
     for (const density of ["auto", "standard", "compact"]) {
         for (const h of [568, 600, 700, 800, 988]) {
             const r = at(h, density, 18);
-            assert.ok(r.frame.h <= h && r.lines * r.columns >= 19 && r.rowHeight >= 24);
+            assert.ok(r.frame.h <= h && r.lines >= 8 && r.columns === 1 && r.rowHeight >= 24);
         }
     }
 });
@@ -338,7 +341,7 @@ test("preferences: main tabs switch both ways and highlight only the selected ta
     ui.click("Configure…");
     actions.press();
     assert.equal(surface(ui, actions), active);
-    assert.equal(ui.buttons("On").length, 20);
+    assertActionList(ui);
     assert.equal(ui.buttons("← General").length, 0);
 });
 
@@ -362,7 +365,7 @@ test("preferences: compact mode and font change resize immediately without losin
     ui.window.hide();
     ui.spoon.openPreferencesWindow();
     assert.equal(ui.created, created);
-    assert.equal(ui.buttons("On").length, 20);
+    assertActionList(ui);
     ui.click("Reset Defaults");
     ui.confirm(0);
     assert.equal(ui.settings.uiDensity, "auto");
@@ -373,7 +376,7 @@ test("preferences: compact mode and font change resize immediately without losin
 test("preferences: grouped controls select explicit states; icons move with the action", (t) => {
     const ui = preferences(t, { language: "zh-Hant", actionOrder: ["copy", "cut"] });
     assert.equal(ui.buttons("動作與排序").length, 1);
-    const icons = () => ui.nodes("image").map(n => n.label.value);
+    const icons = () => ui.icons().map(n => n.label.value);
     assert.deepEqual(icons().slice(0, 2), ["doc.on.doc", "scissors"]);
     const active = () => surface(ui, ui.buttons("開啟")[0]);
     const selected = active();
@@ -491,20 +494,32 @@ test("preferences: segmented controls leave enough room for native button paddin
     assert.equal(on.parent.gap, 0);
     assert.notEqual(on.parent, down.parent);
     const groups = down.parent.parent.parent;
-    assert.equal(groups, on.parent.parent.parent);
+    // The switches now share the single-column option overlay on every display.
+    assert.equal(groups, on.parent.parent.parent.parent.parent);
     assert.ok(groups.gap >= 12 && groups.gap <= 16);
     ui.click("Appearance & General");
     fits("Configure…", 92);
-    assert.equal(ui.nodes("image").length, 8);
+    assert.equal(ui.icons().length, 8);
     ui.click("Configure…");
     fits("Standard", 72);
     fits("繁體中文", 68);
 });
 
-test("preferences: narrow displays still split before rows collapse", () => {
+test("preferences: never hand missing or non-finite screen coordinates to AppKit", t => {
+    const frame = Object.create({ x: -1920, y: 25, w: 1920, h: 988 });
+    const ui = preferences(t, {}, frame);
+    assert.ok(ui.frame.x < 0 && ui.frame.x + ui.frame.w <= 0);
+    for (const screen of [{ ...frame, h: 654 }, { ...smallScreen, x: NaN }, { ...smallScreen, w: 0 }]) {
+        const layout = preferencesLayout(screen, 40);
+        assert.ok(Object.values(layout.frame).every(Number.isFinite));
+        assert.ok(layout.frame.w > 0 && layout.frame.h > 0);
+    }
+});
+
+test("preferences: narrow displays scroll before rows collapse", () => {
     const screen = { x: 0, y: 0, w: 880, h: 568 };
     const layout = preferencesLayout(screen, 19, { uiFontSize: 18 });
-    assert.equal(layout.columns, 2);
+    assert.equal(layout.columns, 1);
     assert.ok(layout.rowHeight >= 24 && layout.frame.h <= screen.h);
     assert.ok(layout.frame.w <= screen.w);
     assert.ok(preferencesLayout({ ...screen, h: 300 }, 19).rowHeight >= 24);
@@ -580,7 +595,7 @@ test("preferences: delayed import must not reopen a hidden window", async (t) =>
     assert.deepEqual(ui.settings, { uiFontSize: 16 });
     ui.spoon.openPreferencesWindow();
     assert.equal(ui.shown, 2);
-    assert.equal(ui.buttons("On").length, 20);
+    assertActionList(ui);
 });
 
 test("preferences: scan results and status belong to the initiating section", async (t) => {
@@ -703,10 +718,10 @@ test("preferences: a retired dialog cannot alter a reopened window", (t) => {
     ui.click("Appearance & General");
     ui.click("Actions & Order");
     submit(0, "copy");
-    assert.equal(ui.buttons("On").length, 20);
+    assertActionList(ui);
 });
 
-test("preferences: small screens switch between two action columns and full-width settings", (t) => {
+test("preferences: small screens use full-width settings and one action column", (t) => {
     const ui = preferences(t, { uiFontSize: 18 }, { x: 0, y: 25, w: 900, h: 568 });
     for (let i = 0; i < 2; i++) {
         ui.click("Appearance & General");
@@ -714,8 +729,8 @@ test("preferences: small screens switch between two action columns and full-widt
         ui.click(i ? "Standard" : "Compact");
         assert.equal(ui.buttons("← General").length, 1);
         ui.click("Actions & Order");
-        assert.equal(ui.buttons("On").length, 20);
-        assert.equal(ui.buttons("↑").length, 19);
+        assertActionList(ui);
+        assert.equal(ui.buttons("↑").length, numbers(ui).length - 1);
         assert.ok(ui.frame.w <= 900 && ui.frame.h <= 568);
     }
 });
@@ -764,11 +779,11 @@ test("preferences: single arrows, search and General never leave an empty half o
     };
     assertNoJoint(down);
     assert.notEqual(surface(ui, down), "clear");
-    ui.click("Next");
-    const up = ui.buttons("↑")[0];
+    scrollToEnd(ui);
+    const up = ui.buttons("↑").at(-1);
     assertNoJoint(up);
     assert.notEqual(surface(ui, up), "clear");
-    ui.click("Previous");
+    ui.click("Scroll Up");
     ui.click("Search Actions…");
     ui.submit(0, "Paste");
     assertNoJoint(middle);
@@ -797,7 +812,7 @@ test("preferences: switches use 64pt halves at 14pt without shrinking General or
     assert.equal(ui.buttons("Standard")[0].size.w, 96);
     ui.click("Actions & Order");
     assert.equal(ui.created, 1);
-    assert.equal(ui.buttons("On").length, 20);
+    assertActionList(ui);
 });
 
 test("preferences: all eight General buttons share a fixed trailing column independent of label length", (t) => {
@@ -887,7 +902,9 @@ test("preferences: full segment backgrounds invoke the active callback once and 
     hit("Blue", 0, 94)();
     assert.equal(ui.settings.badgeTheme, "blue");
     hit("Actions & Order")();
-    assert.equal(ui.buttons("On").length, 20);
+    assert.equal(ui.buttons("Clear Search").length, 1);
+    ui.click("Clear Search");
+    assertActionList(ui);
 });
 
 function sites(count) {
@@ -907,40 +924,64 @@ function choose(ui, text) {
     ui.chooser.onSelect(choice);
 }
 
-test("preferences: 19/20 fit; 21/32/50 remain reachable at all densities and sizes", () => {
+test("preferences: every action remains reachable across sizes, densities and languages", t => {
     for (const h of [568, 800]) for (const uiFontSize of [12, 14, 18]) for (const uiDensity of ["auto", "standard", "compact"]) {
-        const screen = { x: 0, y: 0, w: 880, h };
+        const screen = { ...smallScreen, h };
         for (const count of [19, 20, 21, 32, 50]) {
             const { frame, rowHeight, lines, columns } = preferencesLayout(screen, count, { uiFontSize, uiDensity });
             assert.ok(frame.h <= h && frame.w <= screen.w && rowHeight >= 24);
-            assert.ok(lines * columns >= Math.min(20, count) && lines * columns <= 20);
+            assert.ok(columns === 1 && lines >= 8 && lines <= count);
+        }
+        for (const language of ["en", "zh-Hant"]) {
+            const zh = language === "zh-Hant";
+            const ui = preferences(t, { language, uiDensity, uiFontSize, customSearches: sites(29) }, screen);
+            assertActionList(ui);
+            const seen = new Set(ui.texts().filter(text => text.startsWith("Site ")));
+            scrollToEnd(ui, () => ui.texts().filter(text => text.startsWith("Site ")).forEach(name => seen.add(name)));
+            assert.deepEqual([...seen], sites(29).map(item => item.name));
+            ui.click(zh ? "關閉" : "Off", numbers(ui).length - 1);
+            assert.equal(ui.settings.actionEnabled["custom:29"], false);
+            ui.click(zh ? "全部開啟" : "Enable All");
+            assert.ok(Object.values(ui.settings.actionEnabled).every(Boolean));
+            assert.equal(ui.created, 1);
         }
     }
 });
 
-// Start from the first unfiltered page; locate the actual row, not a fixed built-in count.
+function scrollToEnd(ui, visit = () => {}) {
+    const down = ui.buttons("往下").length ? "往下" : "Scroll Down";
+    for (let n = 0; ui.buttons(down).length; n++) {
+        assert.ok(n < 100, "scroll never reached the end");
+        ui.click(down);
+        visit();
+    }
+}
+
 function actionRow(ui, label) {
-    while (!ui.texts().includes(label) && ui.buttons("Next").length) ui.click("Next");
-    const labels = ui.texts().filter(text => !/^\d+$/.test(text));
-    const index = labels.indexOf(label);
-    assert.ok(index >= 0, `Missing action: ${label}`);
-    return index;
+    for (let n = 0; n < 100; n++) {
+        const text = ui.nodes("text").find(node => node.label.value === label);
+        if (text) {
+            const row = text.parent.kind === "layer" ? text.parent.parent : text.parent;
+            const index = ui.children(row).find(child => /^\d+$/.test(child.label.value));
+            if (index) return numbers(ui).indexOf(Number(index.label.value));
+        }
+        const down = ui.buttons("往下").length ? "往下" : "Scroll Down";
+        if (!ui.buttons(down).length) break;
+        ui.click(down);
+    }
+    assert.fail(`Missing action: ${label}`);
 }
 
 for (const zh of [false, true]) {
-    test(`preferences: 21 built-ins span two pages and distinguish legacy searches (${zh})`, t => {
+    test(`preferences: reach last conversion and distinguish legacy searches (${zh})`, t => {
         const name = zh ? "複製 RGB" : "Copy RGB";
         const ui = preferences(t, { language: zh ? "zh-Hant" : "en" });
-        assert.ok(ui.texts().includes(name));
-        ui.click(zh ? "下一頁" : "Next");
-        assert.equal(ui.buttons(zh ? "開啟" : "On").length, 1);
-        assert.ok(ui.texts().includes(zh ? "複製本地時間" : "Copy Local Time"));
-        ui.click(zh ? "開啟" : "On");
+        const index = actionRow(ui, zh ? "複製本地時間" : "Copy Local Time");
+        ui.click(zh ? "開啟" : "On", index);
         assert.equal(ui.settings.actionEnabled.unix_local, true);
         assert.equal(ui.settings.actionEnabled.hex_rgb, false);
-        ui.click("↑");
+        ui.click("↑", ui.buttons("↑").length - 1);
         assert.equal(ui.settings.actionOrder[19], "unix_local");
-        assert.equal(ui.buttons(zh ? "上一頁" : "Previous").length, 0);
         ui.click(zh ? "全部開啟" : "Enable All");
         assert.equal(Object.keys(ui.settings.actionEnabled).length, 21);
         assert.ok(Object.values(ui.settings.actionEnabled).every(Boolean));
@@ -952,44 +993,253 @@ for (const zh of [false, true]) {
     });
 }
 
-for (const [n, h, zh] of [[1, 800, false], [2, 568, false], [11, 800, true], [29, 568, true]]) {
-    test(`preferences: page all ${21 + n} actions and retain global toggles`, (t) => {
-        const customSearches = sites(n);
-        const ui = preferences(t, { customSearches, uiFontSize: 18, language: zh ? "zh-Hant" : "en" }, { x: 0, y: 0, w: 880, h });
-        const next = zh ? "下一頁" : "Next";
-        const seen = [];
-        for (let page = 1; page <= Math.ceil((21 + n) / 20); page++) {
-            if (page > 1) ui.click(next);
-            assert.ok(ui.texts().some(text => text.includes(`${page}/${Math.ceil((21 + n) / 20)}`)));
-            seen.push(...ui.texts().filter(text => text.startsWith("Site ")));
-            assert.equal(ui.buttons(zh ? "全部開啟" : "Enable All").length, 1);
+test("preferences: one-row scrolling reuses controls and tracks moves at each edge", t => {
+    const ui = preferences(t, { customSearches: sites(19) }, thirteenRows);
+    assert.ok(ui.texts().some(s => s.includes("1–13 / 40")));
+    const firstSwitch = ui.buttons("Off")[0];
+    ui.click("↓", 12);
+    assert.deepEqual(numbers(ui).slice(0, 2), [2, 3]);
+    assert.equal(numbers(ui).at(-1), 14);
+    ui.click("↑");
+    assert.equal(numbers(ui)[0], 1);
+    ui.click("Scroll Down");
+    assert.ok(ui.texts().some(s => s.includes("2–14 / 40")));
+    scrollToEnd(ui);
+    assert.ok(ui.texts().some(s => s.includes("28–40 / 40")));
+    firstSwitch.press();
+    assert.equal(ui.settings.actionEnabled["custom:7"], false);
+    assert.equal(ui.settings.actionEnabled.openlink, true);
+    assert.equal(ui.created, 1);
+});
+
+test("preferences: filter position survives tab and font changes, not an explicit reopen", t => {
+    const ui = preferences(t, { customSearches: sites(30) }, smallScreen);
+    ui.click("Search Actions…");
+    ui.submit(0, "example.org");
+    assert.ok(ui.texts().includes("Site 1"));
+    assert.equal(ui.buttons("↑").length + ui.buttons("↓").length, 0);
+    ui.click("Scroll Down");
+    general(ui, 0);
+    ui.click("+");
+    ui.click("Compact");
+    ui.click("Actions & Order");
+    assert.ok(ui.texts().includes("Site 2") && !ui.texts().includes("Site 1"));
+    ui.click("Off");
+    assert.equal(ui.settings.actionEnabled["custom:2"], false);
+    ui.click("Clear Search");
+    assertActionList(ui);
+    ui.click("Search Actions…");
+    ui.submit(0, "site1.example.org");
+    assert.equal(ui.buttons("On").length, 1);
+    ui.window.hide();
+    ui.spoon.openPreferencesWindow();
+    assertActionList(ui);
+});
+
+test("preferences: help on hover, click pins without toggling and recycled rows clear it", t => {
+    const site = { ...sites(1)[0], name: "說".repeat(40) };
+    const ui = preferences(t, { language: "zh-Hant", customSearches: [site] }, smallScreen);
+    const hit = ui.help();
+    const image = ui.children(hit.parent).find(n => n.kind === "image");
+    assert.equal(image.label.value, "info.circle");
+    assert.deepEqual(image.size, { w: 18, h: 18 });
+    hit.hover(true);
+    assert.ok(ui.texts().some(s => s.includes("選到網址")));
+    hit.press();
+    hit.hover(false);
+    assert.ok(ui.texts().some(s => s.includes("選到網址")));
+    ui.click("往下");
+    assert.ok(!ui.texts().some(s => s.includes("選到網址")));
+    hit.hover(true);
+    assert.ok(ui.texts().some(s => s.includes("選到 Email")));
+    hit.hover(false);
+    assert.ok(!ui.texts().some(s => s.includes("選到 Email")));
+    ui.click("搜尋動作…");
+    ui.submit(0, "site1.example.org");
+    hit.hover(true);
+    assert.ok(ui.texts().some(s => s.includes(site.name) && s.includes("site1.example.org")));
+    assert.equal(ui.buttons("說明").length, 1);
+    assert.equal(ui.settings.actionEnabled, undefined);
+});
+
+function gestureWindow(t, settings = {}) {
+    const ui = preferences(t, { customSearches: sites(19), ...settings }, thirteenRows);
+    const app = { pid: 10, bundleID: "net.tenshu.Hammerspoon-2" };
+    ui.top = { pid: 10, title: "PopMenu Preferences", isFocused: true, isVisible: true };
+    ui.front = app;
+    ui.time = 1;
+    ui.writes = 0;
+    ui.taps = 0;
+    ui.timers = [];
+    ui.reads = 0;
+    const save = hs.userdefaults.set;
+    hs.userdefaults.set = (...args) => { ui.writes++; save(...args); };
+    hs.permissions = { checkAccessibility: () => true, checkEventPosting: () => true };
+    hs.hotkey = { bind: () => ({ disable() {} }) };
+    hs.menubar = { create: () => ({ setMenu() {}, show() {}, setIcon() {}, setTooltip() {}, destroy() {} }) };
+    hs.application.matchingBundleID = () => app;
+    hs.application.frontmost = () => ui.front;
+    hs.application.on = (_, cb) => { ui.activate = cb; };
+    hs.window = { windowAtPoint: () => ui.top };
+    globalThis.HSPoint = class { constructor(x, y) { this.x = x; this.y = y; } };
+    const types = { leftMouseDown: 1, leftMouseUp: 2, leftMouseDragged: 3, scrollWheel: 4, keyDown: 5, rightMouseDown: 6 };
+    hs.eventtap = { eventTypes: types, doubleClickInterval: () => 0.5,
+        addWatcher(events, fn, listenOnly) {
+            assert.equal(listenOnly, true);
+            assert.ok(Object.values(types).every(code => events.includes(code)));
+            ui.taps++;
+            ui.send = (code, point, extra) => {
+                ui.point = point;
+                assert.equal(fn({ code, location: point, ...extra }), undefined);
+            };
+            return { start() {} };
+        }, removeWatcher() { ui.taps--; }, checkMouseButtons: () => ({ left: true }),
+        keyStroke: () => assert.fail("unexpected clipboard read") };
+    ui.at = (row, x = 38) => ({ x: ui.frame.x + x, y: ui.frame.y + 90 + (row - 1) * 34 });
+    hs.mouse.absolutePosition = () => ui.point;
+    hs.timer.secondsSinceEpoch = () => ui.time;
+    hs.timer.doEvery = hs.timer.doAfter = (interval, fn) => {
+        const timer = { interval, fn, stop() { this.stopped = true; } };
+        ui.timers.push(timer);
+        return timer;
+    };
+    ui.flush = () => {
+        for (const timer of ui.timers.slice()) if (!timer.stopped && timer.interval !== 0.14) {
+            timer.stop(); timer.fn();
         }
-        assert.deepEqual(seen, customSearches.map(item => item.name));
-        assert.equal(ui.buttons(next).length, 0);
-        ui.click(zh ? "關閉" : "Off", ui.buttons(zh ? "關閉" : "Off").length - 1);
-        assert.equal(ui.settings.actionEnabled[`custom:${n}`], false);
-        ui.click(zh ? "全部開啟" : "Enable All");
-        assert.ok(Object.values(ui.settings.actionEnabled).every(Boolean));
+    };
+    const element = (attrs, children = []) => ({ attributeValue: key => attrs[key], children: () => children });
+    hs.ax = {
+        focusedElement() { ui.reads++; return { attributeValue: () => "selected text" }; },
+        applicationElement() {
+            const rows = numbers(ui).map((n, i) => {
+                const p = ui.at(i + 1);
+                return element({ AXRole: "AXStaticText", AXValue: ui.buttons("Clear Search").length ? String(n) : "⠿",
+                    AXPosition: { x: p.x - 8, y: p.y - 10 }, AXSize: { w: 16, h: 20 } });
+            });
+            return element({ AXWindows: [element({ AXTitle: "PopMenu Preferences" }, rows)] });
+        },
+    };
+    ui.spoon.start();
+    ui.spoon.openPreferencesWindow();
+    ui.flush();
+    ui.wheel = delta => ui.send(4, ui.at(5), { scrollingDeltaY: delta });
+    return ui;
+}
+
+test("events: wheel follows macOS, respects coverage, accumulates fractions and only scrolls the list", t => {
+    const ui = gestureWindow(t, { enabled: false });
+    ui.wheel(-1);
+    assert.equal(numbers(ui)[0], 2);
+    ui.wheel(-20);
+    assert.equal(numbers(ui)[0], 5);
+    ui.wheel(0.75);
+    ui.wheel(-0.4);
+    ui.time += 0.3;
+    ui.wheel(-0.7);
+    assert.equal(numbers(ui)[0], 5);
+    ui.wheel(-0.4);
+    assert.equal(numbers(ui)[0], 6);
+    ui.wheel(1);
+    assert.equal(numbers(ui)[0], 5);
+    ui.send(4, ui.at(0), { scrollingDeltaY: -1 });
+    ui.top.title = "Other window";
+    ui.wheel(-1);
+    ui.top.title = "PopMenu Preferences";
+    ui.top.isMinimized = true;
+    ui.wheel(-1);
+    assert.equal(numbers(ui)[0], 5);
+    ui.top.isMinimized = false;
+    ui.frame.x -= 900;
+    ui.wheel(1);
+    assert.equal(numbers(ui)[0], 4);
+    ui.click("Search Actions…");
+    ui.submit(0, "example.org");
+    ui.flush();
+    ui.wheel(-1);
+    assert.ok(ui.texts().includes("Site 2") && !ui.texts().includes("Site 1"));
+    ui.send(1, ui.at(1)); ui.send(3, ui.at(5)); ui.send(2, ui.at(5));
+    assert.equal(ui.writes, 0);
+});
+
+for (const [from, to] of [[30, 2], [2, 40]]) {
+    test(`events: drag ${from} → ${to} across edges commits once on release`, t => {
+        const ui = gestureWindow(t, { pinnedActionIds: ["openmail"] });
+        if (from === 30) scrollToEnd(ui);
+        const edge = ui.at(from === 30 ? 0.6 : 13.4);
+        ui.send(1, ui.at(from === 30 ? 3 : 2));
+        ui.send(3, edge);
+        const timer = ui.timers.find(timer => timer.interval === 0.14 && !timer.stopped);
+        assert.ok(timer);
+        assert.equal(ui.taps, 1);
+        for (let i = 0; i < 30; i++) timer.fn();
+        assert.equal(numbers(ui)[0], from === 30 ? 1 : 28);
+        const drop = from === 30 ? ui.at(1.8) : edge;
+        ui.send(3, drop);
+        assert.equal(ui.writes, 0);
+        assert.ok(ui.texts().some(s => s.includes(`${from} → ${to}`)));
+        ui.send(2, drop);
+        ui.send(2, drop);
+        assert.equal(ui.writes, 1);
+        assert.equal(ui.settings.actionOrder[to - 1], from === 30 ? "custom:9" : "openmail");
+        assert.deepEqual(ui.settings.pinnedActionIds, ["openmail"]);
+        assert.ok(timer.stopped);
+        assert.equal(ui.reads, 0);
     });
 }
 
-test("preferences: follow moves across 20/21 and reset search page with host filtering", (t) => {
-    const ui = preferences(t, { customSearches: sites(3) });
-    ui.click("↓", 19);
-    assert.equal(ui.settings.actionOrder[20], "hex_rgb");
-    assert.deepEqual(ui.texts().filter(text => text.startsWith("Site ")), ["Site 1", "Site 2", "Site 3"]);
-    ui.click("↑");
-    assert.equal(ui.settings.actionOrder[19], "hex_rgb");
-    assert.equal(ui.buttons("Previous").length, 0);
-    ui.click("Next");
-    ui.click("Search Actions…");
-    ui.submit(0, "site1.example.org");
-    assert.ok(ui.texts().includes("Site 1"));
-    assert.equal(ui.buttons("On").length, 1);
-    assert.equal(ui.buttons("↑").length + ui.buttons("↓").length, 0);
-    ui.click("Clear Search");
-    assert.equal(ui.buttons("On").length, 20);
-    assert.equal(ui.created, 1);
+for (const [row, position] of [[4.8, 4], [5.2, 5]]) {
+    test(`events: line at row ${row} inserts the second action at ${position}`, t => {
+        const ui = gestureWindow(t);
+        ui.send(1, ui.at(2)); ui.send(3, ui.at(row)); ui.send(2, ui.at(row));
+        assert.equal(ui.settings.actionOrder?.[position - 1], "openmail");
+        assert.equal(ui.writes, 1);
+    });
+}
+
+test("events: cancel on Escape, outside, lost focus, tab, hide or stop; stale timers cannot commit", t => {
+    const ui = gestureWindow(t);
+    for (const cancel of [() => ui.send(5, null, { keyCode: 53 }), () => ui.send(3, ui.at(0)),
+        () => { ui.top.isFocused = false; }, () => { ui.top.title = "Chooser"; },
+        () => ui.click("Appearance & General"), () => ui.window.hide(), () => ui.spoon.stop()]) {
+        ui.send(1, ui.at(2)); ui.send(3, ui.at(5));
+        const timer = ui.timers.find(timer => timer.interval === 0.14 && !timer.stopped);
+        assert.ok(timer);
+        cancel();
+        ui.send(2, ui.at(5));
+        timer.fn();
+        assert.ok(timer.stopped);
+        assert.equal(ui.writes, 0);
+        if (!ui.taps) break;
+        ui.top.isFocused = true; ui.top.title = "PopMenu Preferences";
+        ui.spoon.openPreferencesWindow(); ui.flush();
+    }
+    assert.equal(ui.taps, 0);
+});
+
+test("events: non-grips and aborted drags never fall through to automatic selection in another app", t => {
+    const ui = gestureWindow(t);
+    ui.front = { pid: 22, bundleID: "example.editor", isRunning: true, isActive: true };
+    for (const x of [38, 240]) {
+        ui.send(1, ui.at(2, x)); ui.send(3, ui.at(5)); ui.send(2, ui.at(0)); ui.flush();
+        assert.equal(ui.reads, 0);
+        assert.equal(ui.writes, 0);
+    }
+    ui.top = { pid: 22, title: "Editor" };
+    ui.send(1, ui.at(2)); ui.send(3, ui.at(5)); ui.send(2, ui.at(5)); ui.flush();
+    assert.ok(ui.reads > 0 && ui.preview);
+});
+
+test("events: unavailable AX keeps button navigation and sorting usable", t => {
+    const ui = gestureWindow(t);
+    ui.window.hide();
+    hs.ax.applicationElement = () => { throw Error("unavailable"); };
+    ui.spoon.openPreferencesWindow(); ui.flush();
+    assert.ok(ui.texts().some(s => s.includes("arrows")));
+    ui.wheel(-1);
+    assert.equal(numbers(ui)[0], 1);
+    ui.click("Scroll Down"); ui.click("↑");
+    assert.equal(ui.settings.actionOrder[0], "openmail");
 });
 
 test("preferences: add edit delete search, preserve invalid drafts and confirm deletion", (t) => {
@@ -1042,7 +1292,7 @@ test("preferences: add edit delete search, preserve invalid drafts and confirm d
     }
     assert.equal(ui.buttons("Delete").length, 0);
     ui.click("Actions & Order");
-    assert.equal(ui.buttons("On").length, 20);
+    assert.ok(ui.texts().includes("macOS Shortcuts"));
 });
 
 test("preferences: custom searches keep fixed controls, clamp on deletion and reuse unchanged geometry", (t) => {

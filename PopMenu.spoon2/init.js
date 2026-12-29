@@ -2502,7 +2502,7 @@ function preferencesScreen(frame) {
         const screen = hs.screen.all().find(({ frame: f }) => x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h);
         if (screen) return screen.frame;
     }
-    return (hs.screen.main() || hs.screen.primary())?.frame || { x: 0, y: 0, w: 1440, h: 900 };
+    return (hs.screen.main() || hs.screen.primary())?.frame;
 }
 
 // Fonts and stack dimensions are fixed at build time. Keep the old window until
@@ -2519,6 +2519,7 @@ function buildPreferencesWindow(layout, navigation) {
                 { text: t("Sample preview text", "範例預覽文字"), html: null, targetApp: hs.application.frontmost(), pos: hs.mouse.absolutePosition() },
                 3.5
             ),
+            hasEventWatcher: () => !!state.eventTap,
             scanShortcuts: scanInputShortcuts,
             exportSettings: exportSettingsToFile,
             importSettings: importSettingsFromFile,
@@ -2526,7 +2527,7 @@ function buildPreferencesWindow(layout, navigation) {
             relayout: (page) => {
                 if (state.prefsWindow !== win) return;
                 const position = win.getFrame();
-                const next = preferencesLayout(preferencesScreen(position), state.settings.actionOrder.length, state.settings, position, page.tab);
+                const next = preferencesLayout(preferencesScreen(position), state.settings.actionOrder.length, state.settings, position);
                 if (next.key === layout.key) return false;
                 buildPreferencesWindow(next, page);
                 state.prefsWindow.show();
@@ -2588,6 +2589,7 @@ function startEventWatcher() {
             if (code === ET.keyDown || code === ET.scrollWheel || code === ET.rightMouseDown) {
                 stopTimer("fallbackPollTimer");
                 if (state.badgeShowing) hideBadge();
+                state.prefsView?.handleEvent(event);
                 return;
             }
 
@@ -2603,6 +2605,12 @@ function startEventWatcher() {
                 stopTimer("captureTimer");
                 stopTimer("fallbackPollTimer");
 
+                if (state.prefsView?.handleEvent(event)) {
+                    state.downPos = state.lastClickPos = null;
+                    state.lastClickTime = state.clickCount = 0;
+                    state.didDrag = false;
+                    return;
+                }
                 const now = hs.timer.secondsSinceEpoch();
                 const dblInterval = (hs.eventtap.doubleClickInterval() || 0.5) + 0.08;
                 if (
@@ -2621,6 +2629,8 @@ function startEventWatcher() {
                 return;
             }
 
+            // A press inside Preferences never seeds a selection, even after Esc or window teardown.
+            if (!state.downPos && state.prefsView?.handleEvent(event)) return;
             if (code === ET.leftMouseDragged) {
                 if (state.downPos && !state.didDrag) {
                     const threshold = state.settings.dragThresholdPx || 4;
@@ -2991,6 +3001,7 @@ function start() {
     state.appListener = (app) => {
         // didActivate can arrive after selection starts in the newly focused app.
         const pid = appPID(app);
+        if (app?.bundleID !== "net.tenshu.Hammerspoon-2") state.prefsView?.cancelDrag();
         if (!pid || pid !== state.capturePID) stopTimer("captureTimer");
         if (!pid || pid !== state.fallbackPID) stopTimer("fallbackPollTimer");
         if (state.badgeShowing && (!pid || pid !== appPID(state.session.targetApp))) hideBadge();
