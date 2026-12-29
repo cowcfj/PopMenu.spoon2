@@ -32,14 +32,13 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     let definitions;
     let actionCount = initial.actionDefs.length;
     const sections = {
-        appearance: ["Window & Language", "語言與視窗"],
-        badge: ["Floating Badge", "浮動按鈕"],
-        behavior: ["Trigger & Behavior", "觸發與行為"],
-        shortcuts: ["macOS Shortcuts", "macOS 捷徑"],
-        exclusions: ["Excluded Apps", "排除 App"],
-        backup: ["Backup & Updates", "備份與更新"],
-        customSearches: ["Custom Searches", "自訂搜尋"],
-        pins: ["Pinned Actions", "動作釘選"],
+        appearance: ["Window & Language", "語言與視窗", "globe"],
+        badge: ["Badge & Trigger", "浮動按鈕與觸發", "paintpalette"],
+        pins: ["Menu & Pins", "選單與釘選", "pin"],
+        customSearches: ["Custom Searches", "自訂搜尋", "magnifyingglass"],
+        shortcuts: ["macOS Shortcuts", "macOS 捷徑", "square.stack.3d.up"],
+        exclusions: ["Excluded Apps", "排除 App", "app.badge"],
+        backup: ["Backup & Updates", "備份與更新", "arrow.triangle.2.circlepath"],
     };
     const heading = hs.ui.string("");
     const status = hs.ui.string("");
@@ -99,16 +98,34 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         label, value, onValue, before, onBefore, after, onAfter,
     });
 
+    const withHelp = (row, en, zh) => ({ ...row, help: t(en, zh) });
+
     function exclusionHeader(count) {
         return [
             rowItem(t("Choose Running App…", "選擇執行中的 App…"), t("Choose", "選擇"), chooseRunningApp),
             rowItem(t("Add Bundle ID…", "加入 Bundle ID…"), t("Add", "加入"), addBundleID),
             { divider: true },
-            { heading: t(`Excluded Apps (${count})`, `已排除的 App（${count}）`) },
+            withHelp({ heading: t(`Excluded Apps (${count})`, `已排除的 App（${count}）`) },
+                "Exclusions stop the automatic badge, not the manual hotkey.", "排除 App 只停用自動浮動按鈕，仍可使用手動快捷鍵。"),
         ];
     }
 
     function listHeader(settings) {
+        if (section === "pins") {
+            const count = settings.pinnedActionIds.length;
+            const total = `${count}/${initial.maxPins}`;
+            return [
+                withHelp(choices(settings, t("Selection Menu", "選取選單"), "menuMode", [["full", t("Full", "完整")], ["compact", t("Compact", "精簡")]]),
+                    "Compact shows pins (or the first 3 available single actions), then smart matches. Other single actions go in More Actions.",
+                    "精簡模式先列可見釘選，沒有時改列前三個可用普通單項，再列符合的智慧動作。其餘單項收入「更多動作」。"),
+                count >= initial.maxPins ? { label: t("Unpin an action first.", "已達上限，請先取消釘選。") }
+                    : rowItem(t("Pin Action…", "釘選動作…"), t("Pin", "釘選"), () => chooseAction(false)),
+                { divider: true },
+                withHelp({ heading: t(`Pinned Actions (${total})`, `已釘選動作（${total}）`) },
+                    "Up to 6 pins, ordered independently. Disabled pins keep their slots. Smart actions need a match.",
+                    "最多釘選六項，排序獨立。停用仍佔名額，智慧動作只在選字符合時顯示。"),
+            ];
+        }
         if (section === "exclusions") return exclusionHeader(settings.autoBadgeExcludedApps.length);
         if (section !== "customSearches") return [];
         const count = settings.customSearches.length;
@@ -122,20 +139,20 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
 
     function pinRows(settings) {
         const pins = settings.pinnedActionIds;
-        const full = pins.length >= initial.maxPins;
-        const move = (id, delta) => { controller.movePinnedAction(id, delta); refresh(); };
-        return [
-            full ? { label: t("Limit reached. Unpin an action first.", "已達上限，請先取消釘選。") }
-                : rowItem(t("Pin Action…", "釘選動作…"), t("Pin", "釘選"), () => chooseAction(false)),
-            ...pins.map((id, i) => {
-                const def = definitions.get(id);
-                const suffix = settings.actionEnabled[id] === false ? t(" · Disabled", " · 已停用") : "";
-                return rowItem(t(def.label, def.labelZh || def.label) + suffix, t("Unpin", "取消釘選"), () => {
-                    controller.setActionPinned(id, false);
-                    refresh();
-                }, i > 0 ? "↑" : "", () => move(id, -1), i < pins.length - 1 ? "↓" : "", () => move(id, 1));
-            }),
-        ];
+        if (!pins.length) return [{ label: t("No pinned actions yet", "尚未釘選動作") }];
+        return pins.map((id, i) => {
+            const def = definitions.get(id);
+            const suffix = settings.actionEnabled[id] === false ? t(" · Disabled", " · 已停用") : "";
+            const move = delta => {
+                controller.movePinnedAction(id, delta);
+                pageIndex = Math.floor((i + delta) / (lines - 4));
+                refresh();
+            };
+            return rowItem(t(def.label, def.labelZh || def.label) + suffix, t("Unpin", "取消釘選"), () => {
+                controller.setActionPinned(id, false);
+                refresh();
+            }, i > 0 ? "↑" : "", () => move(-1), i < pins.length - 1 ? "↓" : "", () => move(1));
+        });
     }
 
     function shortcutRows(settings) {
@@ -170,8 +187,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
 
     function settingsRows(settings) {
         if (!section) {
-            return Object.entries(sections).map(([key, title]) =>
-                rowItem(t(...title), t("Configure…", "設定…"), () => openSection(key)));
+            return Object.entries(sections).map(([key, [en, zh, symbol]]) => ({
+                ...rowItem(t(en, zh), t("Configure…", "設定…"), () => openSection(key)), symbol,
+            }));
         }
         if (section === "pins") return pinRows(settings);
         if (section === "shortcuts") return shortcutRows(settings);
@@ -196,8 +214,18 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 choices(settings, t("Interface Density", "介面密度"), "uiDensity", [
                     ["auto", t("Auto", "自動")], ["standard", t("Standard", "標準")], ["compact", t("Compact", "緊湊")],
                 ]),
+                withHelp(choices(settings, t("Chinese Converter", "簡繁轉換引擎"), "zhConverterEngine", [["auto", t("Auto", "自動")], ["opencc", "OpenCC"], ["macos", "macOS"]]),
+                    "Auto prefers OpenCC, then macOS. Selecting OpenCC requires it to be installed.",
+                    "自動模式優先使用 OpenCC，找不到時改用 macOS；指定 OpenCC 則需先安裝。"),
+                rowItem(t("Show Menu Bar Icon", "顯示選單列圖示"), settings.showMenuBarIcon === false ? t("Off", "關閉") : t("On", "開啟"), () => set("showMenuBarIcon", settings.showMenuBarIcon === false)),
             ],
             badge: [
+                withHelp(rowItem(t("Auto Floating Badge", "自動浮動按鈕"), settings.enabled ? t("On", "開啟") : t("Off", "關閉"), () => set("enabled", !settings.enabled)),
+                    "Show the badge after selecting text. The manual hotkey still works when this is off.",
+                    "選取文字後自動顯示浮動按鈕。關閉後仍可使用手動快捷鍵（預設 ⌥⇧P）。"),
+                withHelp(rowItem(t("Clipboard Fallback", "剪貼簿備援"), settings.useClipboardFallback ? t("On", "開啟") : t("Off", "關閉"), () => set("useClipboardFallback", !settings.useClipboardFallback)),
+                    "If selection reading fails, try ⌘C and restore supported clipboard formats. Not available in every app.",
+                    "讀不到選字時，嘗試用 ⌘C 讀取，再盡量還原剪貼簿。部分 App 不適用。"),
                 choices(settings, t("Badge Theme", "按鈕配色"), "badgeTheme", [
                     ["blue", t("Blue", "海洋藍"), "#0763CB"], ["amber", t("Amber", "琥珀金"), "#F7B649"],
                     ["noir", t("Noir", "曜石黑"), "#262833"],
@@ -205,16 +233,13 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 choices(settings, t("Badge Icon", "按鈕圖示"), "badgeIcon", [
                     ["menu", t("≡ Menu", "≡ 選單")], ["sparkle", t("✦ Star", "✦ 星芒")], ["bolt", t("ϟ Bolt", "ϟ 閃電")],
                 ]),
-                rowItem(t("Show Menu Bar Icon", "顯示選單列圖示"), settings.showMenuBarIcon === false ? t("Off", "關閉") : t("On", "開啟"), () => set("showMenuBarIcon", settings.showMenuBarIcon === false)),
+                withHelp(rowItem(t("Hover Open Delay", "懸停展開延遲"), `${Math.round(settings.hoverOpenDelay * 1000)} ms`, null, "−", () => set("hoverOpenDelay", Math.max(0.02, Number((settings.hoverOpenDelay - 0.01).toFixed(2)))), "+", () => set("hoverOpenDelay", Math.min(0.30, Number((settings.hoverOpenDelay + 0.01).toFixed(2)))),),
+                    "How long the pointer rests on the badge before the menu opens.",
+                    "滑鼠停留在浮動按鈕上多久後，自動展開選單。"),
+                withHelp(rowItem(t("Auto-Hide Timeout", "自動隱藏時間"), `${settings.badgeAutoHideSeconds.toFixed(1)}${t(" s", " 秒")}`, null, "−", () => set("badgeAutoHideSeconds", Math.max(2, Number((settings.badgeAutoHideSeconds - 0.5).toFixed(1)))), "+", () => set("badgeAutoHideSeconds", Math.min(10, Number((settings.badgeAutoHideSeconds + 0.5).toFixed(1))))),
+                    "How long an unused badge stays visible before it disappears.",
+                    "浮動按鈕未使用時，多久後自動消失。"),
                 rowItem(t("Preview Floating Badge", "預覽浮動按鈕"), t("Preview", "預覽"), () => commands.previewBadge?.()),
-            ],
-            behavior: [
-                rowItem(t("Auto Floating Badge", "自動浮動按鈕"), settings.enabled ? t("On", "開啟") : t("Off", "關閉"), () => set("enabled", !settings.enabled)),
-                rowItem(t("Clipboard Fallback", "剪貼簿備援"), settings.useClipboardFallback ? t("On", "開啟") : t("Off", "關閉"), () => set("useClipboardFallback", !settings.useClipboardFallback)),
-                rowItem(t("Hover Open Delay", "懸停展開延遲"), `${Math.round(settings.hoverOpenDelay * 1000)} ms`, null, "−", () => set("hoverOpenDelay", Math.max(0.02, Number((settings.hoverOpenDelay - 0.01).toFixed(2)))), "+", () => set("hoverOpenDelay", Math.min(0.30, Number((settings.hoverOpenDelay + 0.01).toFixed(2)))),),
-                rowItem(t("Auto-Hide Timeout", "自動隱藏時間"), `${settings.badgeAutoHideSeconds.toFixed(1)}${t(" s", " 秒")}`, null, "−", () => set("badgeAutoHideSeconds", Math.max(2, Number((settings.badgeAutoHideSeconds - 0.5).toFixed(1)))), "+", () => set("badgeAutoHideSeconds", Math.min(10, Number((settings.badgeAutoHideSeconds + 0.5).toFixed(1))))),
-                choices(settings, t("Chinese Converter", "簡繁轉換引擎"), "zhConverterEngine", [["auto", t("Auto", "自動")], ["opencc", "OpenCC"], ["macos", "macOS"]]),
-                choices(settings, t("Selection Menu", "選取選單"), "menuMode", [["full", t("Full", "完整")], ["compact", t("Compact", "精簡")]]),
             ],
             backup: [
                 rowItem(t("Export Settings…", "匯出設定…"), t("Export", "匯出"), () => runCommand("exportSettings")),
@@ -262,7 +287,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         section = next;
         pageIndex = 0;
         notice = "";
-        if (section === "behavior") {
+        if (section === "appearance") {
             setStatus(initial.openccPath
                 ? `OpenCC: ${initial.openccPath}`
                 : t("OpenCC not found · Auto uses macOS", "未偵測到 OpenCC，自動模式使用 macOS"));
@@ -327,6 +352,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             invalidate();
             if (!deleting) {
                 controller.setActionPinned(id, true);
+                pageIndex = Math.floor((settings.pinnedActionIds.length - 1) / (lines - 4));
                 refresh();
                 return;
             }
@@ -398,7 +424,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             return [{
                 label: t(item.label, item.labelZh || item.label),
                 number: String(index + 1), id: item.id, icon: item.icon, enabled,
-                help: item.group === "custom" ? `${t(item.label, item.labelZh)} · ${item.desc}` : t(item.desc, item.descZh || item.desc),
+                help: item.id === "zh_convert"
+                    ? t("Convert simplified or traditional Chinese. Choose the engine in Window & Language.", "簡體／繁體互轉，可替換或複製。請在「語言與視窗」選擇轉換引擎。")
+                    : item.group === "custom" ? `${t(item.label, item.labelZh)} · ${item.desc}` : t(item.desc, item.descZh || item.desc),
                 setEnabled(value) {
                     if (enabled === value) return;
                     controller.setActionEnabled(item.id, value);
@@ -536,7 +564,6 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const tile = hs.canvas.create({ x: 0, y: 0, w: 2, h: 2 });
     let blank;
     try { blank = tile.imageFromCanvas(); } finally { tile.destroy(); }
-    const sectionSymbols = ["globe", "paintpalette", "cursorarrow.click", "square.stack.3d.up", "app.badge", "arrow.triangle.2.circlepath", "magnifyingglass", "pin"];
     const arrowFont = HSFont.system(Math.max(16, size), "semibold");
     const switchWidth = size * 2 + 36;
     const optionWidth = Math.max(96, size * 6 + 12);
@@ -592,7 +619,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             window.spacer();
             window.hstack(() => {
                 // Keep all groups right-aligned without a second flexible spacer.
-                const leading = index < 5 ? optionWidth : 0;
+                const leading = index < 6 ? optionWidth : 0;
                 const bounds = { w: leading + 2 * optionWidth, h: height };
                 const inset = 2 * (optionWidth - switchWidth);
                 const option = i => threeWay ? triple.press[i + 1]() : options.press[i]();
@@ -627,7 +654,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             name.set(item?.label || "");
             if (index === 2) listRule.set(item?.divider ? "#808A9D66" : "clear");
             if (index === 3) listTitle.set(item?.heading || "");
-            const symbol = item?.id || (item && tab === "general" && !section ? sectionSymbols[index] : "");
+            const symbol = item?.id || item?.symbol || "";
             if (icon && symbol !== lastIcon) {
                 const image = action ? item.icon?.() || HSImage.fromSymbol("square.dashed")
                     : symbol && HSImage.fromSymbol(symbol);

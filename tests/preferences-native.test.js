@@ -182,18 +182,18 @@ test("preferences: search keeps matching rows and does not move hidden actions",
     assert.ok(ui.texts().includes("Cut"));
 });
 
-test("preferences: eight sections return to General, with plain numeric text and distinct buttons", (t) => {
+test("preferences: seven sections return to General, with plain numeric text and distinct buttons", (t) => {
     const ui = preferences(t);
     ui.click("Appearance & General");
     assert.ok(!ui.texts().includes("General"));
     assert.equal(ui.buttons("Search Actions…").length + ui.buttons("Enable All").length, 0);
-    const sections = ["Window & Language", "Floating Badge", "Trigger & Behavior", "macOS Shortcuts", "Excluded Apps", "Backup & Updates", "Custom Searches", "Pinned Actions"];
-    for (const [i, title] of sections.entries()) {
-        assert.equal(ui.buttons("Configure…").length, 8);
-        ui.click("Configure…", i);
+    const sections = ["Window & Language", "Badge & Trigger", "Menu & Pins", "Custom Searches", "macOS Shortcuts", "Excluded Apps", "Backup & Updates"];
+    for (const title of sections) {
+        assert.equal(ui.buttons("Configure…").length, 7);
+        openSection(ui, title);
         assert.ok(ui.texts().includes(title));
         assert.equal(ui.buttons("Configure…").length, 0);
-        if (i === 0) {
+        if (title === "Window & Language") {
             assert.equal(ui.buttons("14 pt").length, 0);
             ui.click("+");
             assert.ok(ui.texts().includes("15 pt"));
@@ -210,7 +210,7 @@ test("preferences: eight sections return to General, with plain numeric text and
 test("preferences chooser uses Hammerspoon 2 properties and omits already excluded apps", (t) => {
     const ui = preferences(t, { autoBadgeExcludedApps: ["com.example.excluded"] });
     ui.click("Appearance & General");
-    ui.click("Configure…", 4);
+    openSection(ui, "Excluded Apps");
     ui.click("Choose");
     assert.equal(ui.chooser.searchSubText, true);
     assert.equal(ui.chooser.placeholder, "Search running apps");
@@ -225,7 +225,7 @@ test("preferences: exclusions separate the two actions from a live count and emp
     const ui = preferences(t, { language: "zh-Hant" });
     ui.click("外觀與一般設定");
     const baseline = ui.dividers().length;
-    ui.click("設定…", 4);
+    openSection(ui, "排除 App");
     assert.equal(ui.dividers().length, baseline + 1, "missing divider above the exclusion list");
     assert.ok(ui.texts().includes("已排除的 App（0）"));
     assert.ok(ui.texts().includes("尚未排除任何 App"));
@@ -246,7 +246,7 @@ test("preferences: only app IDs page; controls stay put and removing the last it
     const ids = Array.from({ length: 17 }, (_, i) => `com.example.item${i}`);
     const ui = preferences(t, { autoBadgeExcludedApps: ids, uiFontSize: 18 }, { x: 0, y: 25, w: 900, h: 568 });
     ui.click("Appearance & General");
-    ui.click("Configure…", 4);
+    openSection(ui, "Excluded Apps");
     const choose = ui.buttons("Choose")[0], add = ui.buttons("Add")[0];
     const visible = () => ui.texts().filter(s => s.startsWith("com.example."));
     const first = visible();
@@ -288,12 +288,12 @@ test("preferences: reuses the native window, resets navigation, persists order a
     ui.click("Enable All");
     assert.ok(Object.values(ui.settings.actionEnabled).every(Boolean));
     ui.click("Appearance & General");
-    ui.click("Configure…");
+    openSection(ui, "Window & Language");
     ui.click("繁體中文");
     assert.equal(ui.settings.language, "zh-Hant");
     assert.equal(ui.buttons("繁體中文").length, 1);
     ui.click("← 返回");
-    assert.equal(ui.buttons("設定…").length, 8);
+    assert.equal(ui.buttons("設定…").length, 7);
     ui.window.hide();
     ui.spoon.openPreferencesWindow();
     assert.equal(ui.created, 1);
@@ -338,7 +338,7 @@ test("preferences: main tabs switch both ways and highlight only the selected ta
     general.press();
     assert.equal(surface(ui, general), active);
     assert.notEqual(surface(ui, actions), active);
-    ui.click("Configure…");
+    openSection(ui, "Window & Language");
     actions.press();
     assert.equal(surface(ui, actions), active);
     assertActionList(ui);
@@ -349,7 +349,7 @@ test("preferences: compact mode and font change resize immediately without losin
     const ui = preferences(t, { uiDensity: "invalid" }, { x: 0, y: 25, w: 1440, h: 988 });
     const first = ui.frame;
     ui.click("Appearance & General");
-    ui.click("Configure…");
+    openSection(ui, "Window & Language");
     ui.click("+");
     assert.equal(ui.settings.uiDensity, "auto");
     const font = () => ui.nodes("text").find(n => n.label.value === "Interface Language")?.font;
@@ -390,21 +390,29 @@ test("preferences: grouped controls select explicit states; icons move with the 
     ui.click("開啟", 1);
     assert.equal(ui.settings.actionEnabled.copy, true);
     ui.click("外觀與一般設定");
-    ui.click("設定…");
-    for (const name of ["自動", "標準", "緊湊"]) assert.equal(ui.buttons(name).length, 1);
+    openSection(ui, "語言與視窗");
+    const density = ui.buttons("自動").find(button => ["標準", "緊湊"].every(name =>
+        ui.buttons(name).some(candidate => candidate.parent === button.parent)));
+    assert.ok(density);
+    for (const name of ["自動", "標準", "緊湊"]) {
+        assert.equal(ui.buttons(name).filter(button => button.parent === density.parent).length, 1);
+    }
 });
 
 test("preferences: three-way choices share one rounded frame, equal segments and two square joints", (t) => {
     const ui = preferences(t, { language: "zh-Hant" });
     ui.click("外觀與一般設定");
     for (const [section, labels] of [
-        [1, ["✓ 海洋藍", "琥珀金", "曜石黑"]], [1, ["≡ 選單", "✦ 星芒", "ϟ 閃電"]],
-        [0, ["自動", "標準", "緊湊"]], [2, ["自動", "OpenCC", "macOS"]],
+        ["浮動按鈕與觸發", ["✓ 海洋藍", "琥珀金", "曜石黑"]], ["浮動按鈕與觸發", ["≡ 選單", "✦ 星芒", "ϟ 閃電"]],
+        ["語言與視窗", ["自動", "標準", "緊湊"]], ["語言與視窗", ["自動", "OpenCC", "macOS"]],
     ]) {
-        ui.click("設定…", section);
-        const buttons = labels.map(label => ui.buttons(label)[0]);
-        const controls = buttons[0].parent;
-        assert.ok(buttons.every(b => b.parent === controls), `split group: ${labels.join(" | ")}`);
+        openSection(ui, section);
+        const first = ui.buttons(labels[0]).find(button => labels.slice(1).every(label =>
+            ui.buttons(label).some(candidate => candidate.parent === button.parent)));
+        assert.ok(first, `missing group: ${labels.join(" | ")}`);
+        const controls = first.parent;
+        const buttons = labels.map(label => ui.buttons(label).find(button => button.parent === controls));
+        assert.ok(buttons.every(Boolean), `split group: ${labels.join(" | ")}`);
         assert.equal(controls.gap, 0);
         const width = buttons[0].size.w;
         assert.ok(width >= 96 && buttons.every(b => b.size.w === width && b.radius === 0));
@@ -424,7 +432,7 @@ test("preferences: three-way choices share one rounded frame, equal segments and
 test("preferences: localized appearance choices immediately preview the real badge", (t) => {
     const ui = preferences(t, { language: "zh-Hant" });
     ui.click("外觀與一般設定");
-    ui.click("設定…", 1);
+    openSection(ui, "浮動按鈕與觸發");
     const choose = (name) => {
         const option = ui.nodes("button").find(n => n.label.value.includes(name));
         assert.ok(option, `missing ${name}`);
@@ -462,13 +470,13 @@ test("preferences: hidden three-way choices leave room for 12pt English labels a
         return ui.frame.w - 28 - fixed - controls - row.gap * (items.length - 1);
     };
     // AppKit system font widths. A timing value must not take space twice alongside an empty group.
-    ui.click("Configure…", 1);
+    openSection(ui, "Badge & Trigger");
     assert.ok(labelSpace("Preview Floating Badge") >= 133);
     ui.click("← General");
-    ui.click("Configure…", 4);
+    openSection(ui, "Excluded Apps");
     assert.ok(labelSpace("Choose Running App…") >= 129);
     ui.click("← General");
-    ui.click("Configure…", 2);
+    openSection(ui, "Badge & Trigger");
     for (const [label, value, width] of [["Hover Open Delay", "300 ms", 103], ["Auto-Hide Timeout", "10.0 s", 108]]) {
         const number = ui.nodes("text").find(n => n.label.value === value);
         assert.ok(labelSpace(label) >= width);
@@ -499,8 +507,8 @@ test("preferences: segmented controls leave enough room for native button paddin
     assert.ok(groups.gap >= 12 && groups.gap <= 16);
     ui.click("Appearance & General");
     fits("Configure…", 92);
-    assert.equal(ui.icons().length, 8);
-    ui.click("Configure…");
+    assert.equal(ui.icons().length, 7);
+    openSection(ui, "Window & Language");
     fits("Standard", 72);
     fits("繁體中文", 68);
 });
@@ -540,7 +548,7 @@ test("preferences: cancellation and invalid JSON preserve settings, valid import
     const ui = preferences(t, saved);
     const finish = mockFileDialog();
     ui.click("Appearance & General");
-    ui.click("Configure…", 5);
+    openSection(ui, "Backup & Updates");
     for (const name of ["Export", "Import"]) {
         ui.click(name);
         finish("");
@@ -567,7 +575,7 @@ test("backup: invalid custom definitions preserve current settings", async (t) =
     const ui = preferences(t, saved);
     const finish = mockFileDialog();
     ui.click("Appearance & General");
-    ui.click("Configure…", 5);
+    openSection(ui, "Backup & Updates");
     const item = { id: "custom:1", name: "Example", urlTemplate: "https://example.org/{text}" };
     for (const fields of [{ menuMode: "bad" }, { customSearches: {} }, { customSearches: [item, item] }, { customSearches: [{ ...item, urlTemplate: "http://bad.org/{text}" }] },
         { customSearches: [{ ...item, urlTemplate: "https://example.org/a/../search?q={text}" }] },
@@ -586,7 +594,7 @@ test("preferences: delayed import must not reopen a hidden window", async (t) =>
     const finish = mockFileDialog();
     hs.osascript = { javascript: async () => ({ success: true, result: '{"uiDensity":"compact"}' }) };
     ui.click("Appearance & General");
-    ui.click("Configure…", 5);
+    openSection(ui, "Backup & Updates");
     ui.click("Import");
     ui.window.hide();
     finish("/example/layout.json");
@@ -602,15 +610,15 @@ test("preferences: scan results and status belong to the initiating section", as
     const ui = preferences(t);
     const finish = mockFileDialog();
     ui.click("Appearance & General");
-    ui.click("Configure…", 3);
+    openSection(ui, "macOS Shortcuts");
     ui.click("Scan");
     ui.click("← General");
-    ui.click("Configure…", 1);
+    openSection(ui, "Badge & Trigger");
     finish("id1\x1fTest Shortcut");
     await finishCommand();
     assert.ok(!ui.texts().some((text) => text.includes("Found")));
     ui.click("← General");
-    ui.click("Configure…", 3);
+    openSection(ui, "macOS Shortcuts");
     ui.click("Scan");
     finish("id1\x1fTest Shortcut");
     await finishCommand();
@@ -624,7 +632,7 @@ test("preferences: scan results and status belong to the initiating section", as
 
 test("shortcuts: a late scan never rewrites names after a new scan or hiding", async (t) => {
     const ui = preferences(t, { enabledShortcuts: [{ id: "a", name: "Old", output: "preview" }, { id: "b", name: "Lost" }] });
-    general(ui, 3);
+    general(ui, "macOS Shortcuts");
     const stale = mockFileDialog();
     ui.click("Scan");
     const current = mockFileDialog();
@@ -648,7 +656,7 @@ test("shortcuts: a late scan never rewrites names after a new scan or hiding", a
 test("shortcuts: existing modes work before scanning; canceled and retired choices cannot save", async (t) => {
     const enabledShortcuts = Array.from({ length: 24 }, (_, i) => ({ id: `s${i}`, name: `Item ${i}` }));
     const ui = preferences(t, { enabledShortcuts });
-    general(ui, 3);
+    general(ui, "macOS Shortcuts");
     assert.ok(ui.texts().includes("Item 0"));
     ui.click("Copy");
     assert.ok(ui.chooser.choices.some(choice => choice.text === "✓ Copy"));
@@ -662,7 +670,7 @@ test("shortcuts: existing modes work before scanning; canceled and retired choic
     choose(ui, "Ignore");
     assert.deepEqual(ui.settings.enabledShortcuts, enabledShortcuts);
     ui.spoon.openPreferencesWindow();
-    general(ui, 3);
+    general(ui, "macOS Shortcuts");
     ui.click("Copy");
     choose(ui, "Ignore");
     assert.equal(ui.settings.enabledShortcuts[0].output, "ignore");
@@ -676,7 +684,7 @@ test("shortcuts: existing modes work before scanning; canceled and retired choic
 
 test("backup: invalid shortcut output rejects the whole import", async (t) => {
     const ui = preferences(t, { language: "en" });
-    general(ui, 5);
+    general(ui, "Backup & Updates");
     const finish = mockFileDialog();
     const raw = JSON.stringify({ language: "zh-Hant", enabledShortcuts: [{ id: "a", name: "A", output: "replace" }] });
     hs.osascript = { javascript: async () => ({ success: true, result: raw }) };
@@ -690,8 +698,11 @@ test("backup: invalid shortcut output rejects the whole import", async (t) => {
 test("preferences: report converter availability and version, and honor timing boundaries", (t) => {
     const ui = preferences(t, { hoverOpenDelay: 0.02, badgeAutoHideSeconds: 10 });
     ui.click("Appearance & General");
-    ui.click("Configure…", 2);
+    openSection(ui, "Window & Language");
     assert.ok(ui.texts().some(s => s.includes("OpenCC") && s.includes("macOS")));
+    assert.ok(ui.texts().includes("Show Menu Bar Icon"));
+    ui.click("← General");
+    openSection(ui, "Badge & Trigger");
     ui.click("−");
     ui.click("+", 1);
     assert.equal(ui.settings.hoverOpenDelay, 0.02);
@@ -701,7 +712,7 @@ test("preferences: report converter availability and version, and honor timing b
     assert.equal(ui.settings.hoverOpenDelay, 0.03);
     assert.equal(ui.settings.badgeAutoHideSeconds, 9.5);
     ui.click("← General");
-    ui.click("Configure…", 5);
+    openSection(ui, "Backup & Updates");
     assert.ok(ui.texts().some(s => s.includes(require("../PopMenu.spoon2/spoon.json").version)));
 });
 
@@ -725,7 +736,7 @@ test("preferences: small screens use full-width settings and one action column",
     const ui = preferences(t, { uiFontSize: 18 }, { x: 0, y: 25, w: 900, h: 568 });
     for (let i = 0; i < 2; i++) {
         ui.click("Appearance & General");
-        ui.click("Configure…");
+        openSection(ui, "Window & Language");
         ui.click(i ? "Standard" : "Compact");
         assert.equal(ui.buttons("← General").length, 1);
         ui.click("Actions & Order");
@@ -808,18 +819,18 @@ test("preferences: switches use 64pt halves at 14pt without shrinking General or
     assert.equal(ui.buttons("↓")[0].size.w, 40);
     ui.click("Appearance & General");
     assert.equal(ui.buttons("Configure…")[0].size.w, 96);
-    ui.click("Configure…");
+    openSection(ui, "Window & Language");
     assert.equal(ui.buttons("Standard")[0].size.w, 96);
     ui.click("Actions & Order");
     assert.equal(ui.created, 1);
     assertActionList(ui);
 });
 
-test("preferences: all eight General buttons share a fixed trailing column independent of label length", (t) => {
+test("preferences: all seven General buttons share a fixed trailing column independent of label length", (t) => {
     const ui = preferences(t, { language: "zh-Hant" });
     ui.click("外觀與一般設定");
     const buttons = ui.buttons("設定…");
-    assert.equal(buttons.length, 8);
+    assert.equal(buttons.length, 7);
     for (const button of buttons) {
         const pair = button.parent.parent;
         const column = pair.parent.parent;
@@ -874,27 +885,27 @@ test("preferences: full segment backgrounds invoke the active callback once and 
     down();
     assert.deepEqual(ui.settings.actionOrder.slice(0, 3), ["copy", "paste", "cut"]);
     hit("Appearance & General")();
-    assert.equal(ui.buttons("Configure…").length, 8);
-    hit("Configure…", 7, 94)();
+    assert.equal(ui.buttons("Configure…").length, 7);
+    hit("Configure…", sectionIndex(ui, "Menu & Pins"), 94)();
     assert.equal(ui.buttons("Pin").length, 1);
     ui.click("← General");
-    hit("Configure…", 6, 94)();
+    hit("Configure…", sectionIndex(ui, "Custom Searches"), 94)();
     assert.equal(ui.buttons("Add").length, 1);
     ui.click("← General");
-    hit("Configure…", 0, 94)();
+    hit("Configure…", sectionIndex(ui, "Window & Language"), 94)();
     hit("繁體中文", 0, 2)();
     assert.equal(ui.settings.language, "zh-Hant");
     hit("English", 0, 94)();
     assert.equal(ui.settings.language, "en");
     ui.click("← General");
-    hit("Configure…", 2)();
+    hit("Configure…", sectionIndex(ui, "Menu & Pins"))();
     assert.equal(ui.buttons("Full").length, 1);
     hit("Compact", 0, 94)();
     assert.equal(ui.settings.menuMode, "compact");
     hit("Full", 0, 2)();
     assert.equal(ui.settings.menuMode, "full");
     ui.click("← General");
-    hit("Configure…", 1)();
+    hit("Configure…", sectionIndex(ui, "Badge & Trigger"))();
     hit("Amber", 0, 2)();
     assert.equal(ui.settings.badgeTheme, "amber");
     hit("Noir", 0, 94)();
@@ -913,9 +924,25 @@ function sites(count) {
     }));
 }
 
-function general(ui, section) {
+function sectionIndex(ui, title) {
+    const buttons = ui.buttons("Configure…").concat(ui.buttons("設定…"));
+    const index = buttons.findIndex(button => {
+        let row = button.parent;
+        while (row.size?.w !== "fill") row = row.parent;
+        return ui.nodes("text").some(node => node.label.value === title &&
+            (node.parent === row || node.parent.parent === row));
+    });
+    assert.notEqual(index, -1, `Missing section: ${title}`);
+    return index;
+}
+
+function openSection(ui, title) {
+    ui.click(ui.buttons("Configure…").length ? "Configure…" : "設定…", sectionIndex(ui, title));
+}
+
+function general(ui, title) {
     ui.click("Appearance & General");
-    ui.click("Configure…", section);
+    openSection(ui, title);
 }
 
 function choose(ui, text) {
@@ -1019,7 +1046,7 @@ test("preferences: filter position survives tab and font changes, not an explici
     assert.ok(ui.texts().includes("Site 1"));
     assert.equal(ui.buttons("↑").length + ui.buttons("↓").length, 0);
     ui.click("Scroll Down");
-    general(ui, 0);
+    general(ui, "Window & Language");
     ui.click("+");
     ui.click("Compact");
     ui.click("Actions & Order");
@@ -1244,7 +1271,7 @@ test("events: unavailable AX keeps button navigation and sorting usable", t => {
 
 test("preferences: add edit delete search, preserve invalid drafts and confirm deletion", (t) => {
     const ui = preferences(t);
-    general(ui, 6);
+    general(ui, "Custom Searches");
     assert.equal(ui.buttons("Delete").length, 0);
     ui.click("Add");
     ui.submit(1, "Cancel");
@@ -1282,7 +1309,7 @@ test("preferences: add edit delete search, preserve invalid drafts and confirm d
     ui.spoon.openPreferencesWindow();
     assert.equal(ui.created, created);
     actionRow(ui, "Manual");
-    general(ui, 6);
+    general(ui, "Custom Searches");
     for (const index of [1, 0]) {
         ui.click("Delete");
         choose(ui, "Manual");
@@ -1297,7 +1324,7 @@ test("preferences: add edit delete search, preserve invalid drafts and confirm d
 
 test("preferences: custom searches keep fixed controls, clamp on deletion and reuse unchanged geometry", (t) => {
     const ui = preferences(t, { customSearches: sites(7) }, { x: 0, y: 0, w: 880, h: 568 });
-    general(ui, 6);
+    general(ui, "Custom Searches");
     const add = ui.buttons("Add")[0];
     ui.click("Next");
     assert.equal(ui.buttons("Edit…").length, 1);
@@ -1315,7 +1342,7 @@ test("preferences: pin chooser omits pinned IDs, limits membership and marks dis
     const ui = preferences(t, { language: "zh-Hant", uiFontSize: 18, customSearches: sites(1), actionEnabled: { copy: false },
         pinnedActionIds: ["copy", "paste", "openlink", "cut", "shortcuts"] });
     ui.click("外觀與一般設定");
-    ui.click("設定…", 7);
+    openSection(ui, "選單與釘選");
     assert.ok(ui.texts().some(text => text.includes("複製") && text.includes("已停用")));
     ui.click("釘選");
     assert.ok(!ui.chooser.choices.some(item => item.text === "複製"));
@@ -1335,7 +1362,7 @@ test("preferences: pin chooser omits pinned IDs, limits membership and marks dis
 test("preferences: retired edits, choosers and confirmations cannot mutate or reopen a view", (t) => {
     const saved = { customSearches: sites(7) };
     const ui = preferences(t, saved, { x: 0, y: 0, w: 880, h: 568 });
-    general(ui, 6);
+    general(ui, "Custom Searches");
     ui.click("Add");
     const name = ui.submit;
     ui.click("Next");
@@ -1351,7 +1378,7 @@ test("preferences: retired edits, choosers and confirmations cannot mutate or re
     const confirm = ui.confirm;
     ui.click("← General");
     confirm(0);
-    ui.click("Configure…", 7);
+    openSection(ui, "Menu & Pins");
     ui.click("Pin");
     const chooser = ui.chooser;
     ui.window.hide();
@@ -1360,7 +1387,7 @@ test("preferences: retired edits, choosers and confirmations cannot mutate or re
     chooser.onSelect(chooser.choices[0]);
     assert.deepEqual(ui.settings, saved);
     assert.equal(ui.shown, shown);
-    general(ui, 6);
+    general(ui, "Custom Searches");
     ui.click("Edit…");
     ui.submit(0, "destroyed");
     const submit = ui.submit;
@@ -1387,7 +1414,7 @@ test("preferences: quick toggles update visible controls and disabled pins witho
     assert.equal(ui.settings.actionEnabled["custom:1"], false);
     ui.click("On", row);
     assert.equal(ui.settings.actionEnabled["custom:1"], true);
-    general(ui, 7);
+    general(ui, "Menu & Pins");
     quick("Site 1");
     assert.ok(ui.texts().includes("Site 1 · Disabled"));
     quick("Enable All Actions");
@@ -1397,19 +1424,67 @@ test("preferences: quick toggles update visible controls and disabled pins witho
     assert.equal(ui.shown, shown);
 });
 
+test("context help: clipboard fallback appears on hover, leaving restores converter status", t => {
+    const ui = preferences(t, { language: "zh-Hant" });
+    ui.click("外觀與一般設定");
+    openSection(ui, "浮動按鈕與觸發");
+    for (const name of ["自動浮動按鈕", "剪貼簿備援", "按鈕配色", "按鈕圖示", "懸停展開延遲", "自動隱藏時間", "預覽浮動按鈕"]) {
+        assert.equal(ui.texts().filter(s => s === name).length, 1);
+    }
+    const hit = ui.help(1);
+    hit.hover(true);
+    assert.ok(ui.texts().some(s => s.includes("⌘C") && s.includes("還原")));
+    hit.hover(false);
+    assert.ok(!ui.texts().some(s => s.includes("⌘C")));
+    ui.click("← 返回");
+    openSection(ui, "語言與視窗");
+    assert.ok(ui.texts().includes("簡繁轉換引擎"));
+    const converter = ui.help();
+    converter.hover(true);
+    assert.ok(ui.texts().some(s => s.includes("優先") && s.includes("OpenCC")));
+    converter.hover(false);
+    assert.ok(ui.texts().some(s => s.includes("未偵測到 OpenCC")));
+    ui.click("← 返回");
+    assert.equal(ui.buttons("說明").length, 0);
+    assert.equal(ui.settings.enabled, undefined);
+});
+
+test("menu and pins: fixed controls and pin count follow moves across a short page", t => {
+    const pins = ["copy", "paste", "openmail", "cut", "openlink", "shortcuts"];
+    const ui = preferences(t, { uiDensity: "standard", pinnedActionIds: pins, actionOrder: ["copy", "paste"] }, smallScreen);
+    general(ui, "Menu & Pins");
+    const mode = ui.buttons("Compact")[0];
+    assert.ok(ui.texts().includes("Pinned Actions (6/6)"));
+    assert.equal(ui.buttons("Pin").length, 0);
+    assert.equal(ui.buttons("Unpin").length, 5);
+    ui.click("↓", 4);
+    assert.ok(ui.texts().includes("Open Link"));
+    assert.equal(ui.buttons("Unpin").length, 1);
+    assert.equal(ui.buttons("Compact")[0], mode);
+    mode.press();
+    assert.equal(ui.settings.menuMode, "compact");
+    assert.deepEqual(ui.settings.pinnedActionIds, ["copy", "paste", "openmail", "cut", "shortcuts", "openlink"]);
+    assert.deepEqual(ui.settings.actionOrder.slice(0, 2), ["copy", "paste"]);
+    ui.click("Unpin");
+    assert.ok(ui.texts().includes("Pinned Actions (5/6)"));
+    assert.equal(ui.buttons("Previous").length, 0);
+    ui.click("Pin"); choose(ui, "Open Link");
+    assert.ok(ui.texts().includes("Pinned Actions (6/6)"));
+});
+
 test("menu mode survives density changes and reopening without affecting pins", t => {
     const ui = preferences(t, { language: "zh-Hant", pinnedActionIds: ["paste"] });
     ui.click("外觀與一般設定");
-    ui.click("設定…", 2);
+    openSection(ui, "選單與釘選");
     ui.click("精簡");
     assert.equal(ui.settings.menuMode, "compact");
     ui.click("← 返回");
-    ui.click("設定…", 0);
+    openSection(ui, "語言與視窗");
     ui.click("標準");
     ui.window.hide();
     ui.spoon.openPreferencesWindow();
     ui.click("外觀與一般設定");
-    ui.click("設定…", 2);
+    openSection(ui, "選單與釘選");
     assert.equal(ui.settings.menuMode, "compact");
     ui.click("完整");
     assert.equal(ui.settings.uiDensity, "standard");
@@ -1425,7 +1500,7 @@ test("backup: export reset import restores shortcuts, search and pins with both 
         if (write) backup = JSON.parse(write[1]);
         return { success: true, result: write ? true : backup };
     } };
-    general(ui, 6);
+    general(ui, "Custom Searches");
     ui.click("Add");
     ui.submit(0, "Docs");
     ui.submit(0, "https://example.org/search?q={text}");
@@ -1434,7 +1509,7 @@ test("backup: export reset import restores shortcuts, search and pins with both 
     const original = ui.settings.actionOrder.indexOf("custom:1");
     ui.click("Off", row);
     ui.click("↑", row);
-    general(ui, 7);
+    general(ui, "Menu & Pins");
     for (const title of ["Copy", "Docs"]) {
         ui.click("Pin");
         choose(ui, title);
@@ -1445,7 +1520,7 @@ test("backup: export reset import restores shortcuts, search and pins with both 
     assert.equal(expected.actionOrder[original - 1], "custom:1");
     assert.equal(expected.actionEnabled["custom:1"], false);
     assert.equal(expected.enabledShortcuts[0].output, "preview");
-    general(ui, 5);
+    general(ui, "Backup & Updates");
     ui.click("Export");
     finish("/example/settings.json");
     await finishCommand();
@@ -1455,7 +1530,7 @@ test("backup: export reset import restores shortcuts, search and pins with both 
     assert.deepEqual(ui.settings.customSearches, []);
     assert.deepEqual(ui.settings.pinnedActionIds, []);
     assert.equal(ui.settings.menuMode, "full");
-    general(ui, 5);
+    general(ui, "Backup & Updates");
     ui.click("Import");
     finish("/example/settings.json");
     await finishCommand();
@@ -1467,13 +1542,13 @@ test("backup: export reset import restores shortcuts, search and pins with both 
 test("backup: same-size replacement renews definitions and invalidates pending edits; old backups still load", async (t) => {
     const ui = preferences(t, { customSearches: sites(1) });
     const finish = mockFileDialog();
-    general(ui, 6);
+    general(ui, "Custom Searches");
     ui.click("Edit…");
     ui.submit(0, "Retired");
     const pending = ui.submit;
     const replacement = { id: "custom:5", name: "New", urlTemplate: "https://docs.example.org/{text}" };
     const load = async fields => {
-        general(ui, 5);
+        general(ui, "Backup & Updates");
         hs.osascript = { javascript: async () => ({ success: true, result: JSON.stringify(fields) }) };
         ui.click("Import");
         finish("/example/new.json");
@@ -1501,7 +1576,7 @@ test("backup: import preserves the pinned legacy search and its disabled state",
     const legacy = { ...sites(1)[0], name: "Copy Local Time" };
     const fields = { customSearches: [legacy], pinnedActionIds: [legacy.id], actionOrder: [legacy.id], actionEnabled: { [legacy.id]: false } };
     hs.osascript = { javascript: async () => ({ success: true, result: JSON.stringify(fields) }) };
-    general(ui, 5);
+    general(ui, "Backup & Updates");
     ui.click("Import");
     finish("/example/legacy.json");
     await finishCommand();
@@ -1518,11 +1593,11 @@ test("backup: late import cannot replace a newer edit after leaving the page", a
     const finish = mockFileDialog();
     let resolveRead;
     hs.osascript = { javascript: () => new Promise(resolve => { resolveRead = resolve; }) };
-    general(ui, 5);
+    general(ui, "Backup & Updates");
     ui.click("Import");
     finish("/example/old.json");
     await finishCommand();
-    general(ui, 6);
+    general(ui, "Custom Searches");
     ui.click("Edit…");
     ui.submit(0, "Newer");
     ui.submit(0, "https://example.org/{text}");

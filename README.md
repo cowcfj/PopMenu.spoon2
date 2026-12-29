@@ -30,13 +30,15 @@ Use HTTPS with a fixed domain and exactly one `{text}` in the path or a query pa
 
 Each site starts enabled as a separate action. Google Search and its `S` shortcut stay unchanged. In **Actions & Order**, filter by name or domain, toggle individual actions, and clear the filter to reorder them. Scroll the single list with the mouse or trackpad. Drag a handle to the insertion line, hold near either edge to scroll, and release to move or press Esc to cancel. **Scroll Up / Down** and ↑/↓ work without dragging. Hover over ⓘ for help; click to pin or dismiss it.
 
-In **Appearance & General → Pinned Actions**, click **Pin** to put up to six actions at the top of the menu. Reorder them independently with ↑/↓. Unpinning restores the normal position. Disabled actions keep their slots; contextual actions still require a match. You can pin the entire **macOS Shortcuts** submenu. Without a selection, the usual paste menu is unchanged.
+**Appearance & General → Badge & Trigger** groups automatic display, clipboard fallback, theme, icon and timing with the badge preview. The converter engine and menu bar icon are in **Window & Language**.
+
+In **Appearance & General → Menu & Pins**, click **Pin** to put up to six actions at the top of the menu. Reorder them independently with ↑/↓. Unpinning restores the normal position. Disabled actions keep their slots; contextual actions still require a match. You can pin the entire **macOS Shortcuts** submenu. Without a selection, the usual paste menu is unchanged.
 
 **Backup & Updates** exports searches and pins with your other settings. Import replaces all settings, so older backups without these fields clear searches and pins. Review the destination sites and back up your settings before importing.
 
 ## Compact Selection Menu
 
-Choose **Appearance & General → Trigger & Behavior → Selection Menu → Compact**. **Full** is the default. Compact mode shows visible pins first, then matching smart actions. If no pins are visible, the first three available single actions in your normal order take their place. Other single actions move to **More Actions**; existing submenus stay at the top level.
+Choose **Appearance & General → Menu & Pins → Selection Menu → Compact**. **Full** is the default. Compact mode shows visible pins first, then matching smart actions. If no pins are visible, the first three available single actions in your normal order take their place. Other single actions move to **More Actions**; existing submenus stay at the top level.
 
 This does not change your pins, normal order, interface density, quick toggles, or the paste menu without a selection. Open **More Actions** to use a shortcut for an item inside it.
 
