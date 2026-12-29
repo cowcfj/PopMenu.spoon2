@@ -53,7 +53,30 @@ function makeController(initial = {}, overrides = {}) {
     return { controller, state, saves: () => saves };
 }
 
+test("moving an action across the list saves once without changing pins", () => {
+    const order = Array.from({ length: 40 }, (_, i) => `custom:${i + 1}`);
+    const { controller, state, saves } = makeController({ actionOrder: order, pinnedActionIds: ["custom:30"] });
+    controller.moveAction("custom:30", -28);
+    assert.deepEqual(state.settings.actionOrder, [order[0], order[29], ...order.slice(1, 29), ...order.slice(30)]);
+    assert.deepEqual(state.settings.pinnedActionIds, ["custom:30"]);
+    assert.equal(saves(), 1);
+});
+
 const urlTemplate = "https://example.org?q={text}";
+
+test("custom search: unchanged legacy conversion names allow template edits, not new collisions", () => {
+    const legacy = { id: "custom:1", name: "Copy RGB", urlTemplate };
+    const actionDefs = [{ id: "copy", label: "Copy" }];
+    const { controller, state, saves } = makeController({ customSearches: [legacy] }, { actionDefs });
+    const changed = { ...legacy, urlTemplate: "https://docs.example.org/{text}" };
+    assert.deepEqual(controller.saveCustomSearch(changed), { ok: true, id: legacy.id });
+    for (const name of ["COPY RGB", "複製 RGB", "Copy"]) {
+        assert.equal(controller.saveCustomSearch({ name, urlTemplate }).error, "duplicate");
+        assert.equal(controller.saveCustomSearch({ ...changed, name }).error, "duplicate");
+    }
+    assert.deepEqual(state.settings.customSearches, [changed]);
+    assert.equal(saves(), 1);
+});
 
 test("custom search: rename preserves identity; deletion removes every reference", () => {
     const { controller: c, state, saves } = makeController();
@@ -126,18 +149,18 @@ test("custom search: fixed menu commands cannot be mistaken for searches", () =>
 test("pins: bounded ordered membership independent of normal order", () => {
     const { controller: c, state, saves } = makeController();
     assert.equal(typeof c.setActionPinned, "function");
-    for (let i = 1; i <= 4; i++) c.saveCustomSearch({ name: `Site ${i}`, urlTemplate });
+    for (let i = 1; i <= 8; i++) c.saveCustomSearch({ name: `Site ${i}`, urlTemplate });
     const order = [...state.settings.actionOrder];
-    for (const id of order.slice(0, 6)) assert.deepEqual(c.setActionPinned(id, true), { ok: true, id });
-    assert.equal(saves(), 10);
-    assert.deepEqual(c.setActionPinned(order[6], true), { ok: false, error: "limit" });
-    for (const args of [["copy", true], ["none", true], [order[6], false], ["copy", 0]]) c.setActionPinned(...args);
-    for (const args of [["copy", -1], [order[5], 1], ["none", 1], ["copy", 2], ["copy", "1"]]) c.movePinnedAction(...args);
-    assert.equal(saves(), 10);
+    for (const id of order.slice(0, 10)) assert.deepEqual(c.setActionPinned(id, true), { ok: true, id });
+    assert.equal(saves(), 18);
+    assert.deepEqual(c.setActionPinned(order[10], true), { ok: false, error: "limit" });
+    for (const args of [["copy", true], ["none", true], [order[10], false], ["copy", 0]]) c.setActionPinned(...args);
+    for (const args of [["copy", -1], [order[9], 1], ["none", 1], ["copy", 2], ["copy", "1"]]) c.movePinnedAction(...args);
+    assert.equal(saves(), 18);
     assert.deepEqual(c.movePinnedAction("paste", -1), { ok: true, id: "paste" });
     c.setActionPinned("copy", false);
-    c.setActionPinned(order[6], true);
-    assert.equal(saves(), 13);
+    c.setActionPinned(order[10], true);
+    assert.equal(saves(), 21);
     assert.deepEqual(state.settings.pinnedActionIds, ["paste", "cut", ...order.slice(3)]);
     assert.deepEqual(state.settings.actionOrder, order);
     c.resetPreferences();
@@ -162,6 +185,30 @@ test("preferences controller validates supported settings and saves accepted val
     assert.equal(state.settings.updateCheckMode, "auto");
     assert.equal(Object.hasOwn(state.settings, "notASetting"), false);
     assert.equal(saves(), 4);
+});
+
+test("preferences: disabling Shortcuts invalidates pending output before reenable", () => {
+    let retired = 0;
+    const { controller } = makeController({ actionOrder: ["copy", "shortcuts"], actionEnabled: { shortcuts: true, copy: true } }, {
+        actionDefs: [{ id: "shortcuts", label: "macOS Shortcuts" }, { id: "copy", label: "Copy" }],
+        invalidateShortcutOutput() { retired++; },
+    });
+    controller.setActionEnabled("copy", false);
+    controller.setPreference("enabled", false);
+    assert.equal(retired, 0);
+    controller.setActionEnabled("shortcuts", false);
+    controller.setActionEnabled("shortcuts", true);
+    assert.equal(retired, 1);
+});
+
+test("preferences controller validates menu mode without changing order or pins", () => {
+    const { controller, state, saves } = makeController({ pinnedActionIds: ["paste"] });
+    controller.setPreference("menuMode", "compact");
+    controller.setPreference("menuMode", "auto");
+    assert.equal(state.settings.menuMode, "compact");
+    assert.deepEqual(state.settings.actionOrder, ["copy", "paste", "cut"]);
+    assert.deepEqual(state.settings.pinnedActionIds, ["paste"]);
+    assert.equal(saves(), 1);
 });
 
 test("preferences controller enables a known action and persists it", () => {
@@ -195,16 +242,29 @@ test("preferences controller reset restores defaults and persists", () => {
     assert.equal(saves(), 1);
 });
 
-test("preferences controller toggles shortcuts without duplicates", () => {
-    const { controller, state, saves } = makeController();
-
-    controller.toggleShortcut("app.open", "Open", true);
-    controller.toggleShortcut("app.open", "Open app", true);
-    controller.toggleShortcut("app.close", "Close", true);
-    controller.toggleShortcut("app.open", "Open app", false);
-
-    assert.deepEqual(state.settings.enabledShortcuts, [{ id: "app.close", name: "Close" }]);
+test("shortcut modes: rename by ID preserves order and output, no-op changes never save", () => {
+    const { controller: c, state, saves } = makeController();
+    assert.equal(typeof c.setShortcutMode, "function");
+    for (const args of [["", "A", "copy"], ["a", " ", "preview"], ["a", "A", "invalid"]]) {
+        assert.equal(c.setShortcutMode(...args).ok, false);
+    }
+    c.setShortcutMode("a", "First", "copy");
+    c.setShortcutMode("b", "Second", "ignore");
+    c.setShortcutMode("a", "First", "preview");
+    c.setShortcutMode("a", "First", "preview");
+    assert.equal(saves(), 3);
+    const scan = [{ id: "a", name: "New" }, { id: "other", name: "Second" }];
+    c.syncShortcutNames(scan);
+    c.syncShortcutNames(scan);
     assert.equal(saves(), 4);
+    assert.deepEqual(state.settings.enabledShortcuts, [
+        { id: "a", name: "New", output: "preview" }, { id: "b", name: "Second", output: "ignore" },
+    ]);
+    c.setShortcutMode("a", "New", "off");
+    c.setShortcutMode("a", "New", "off");
+    c.setShortcutMode("b", "Second", "copy");
+    assert.deepEqual(state.settings.enabledShortcuts, [{ id: "b", name: "Second" }]);
+    assert.equal(saves(), 6);
 });
 
 

@@ -15,7 +15,7 @@ A PopClip-style text selection floating menu plugin (`.spoon2`) for **Hammerspoo
 - **Menu Bar Quick Toggles**: Enable or disable individual actions directly from the menu bar submenu without opening Preferences, or hide the menu bar icon entirely.
 - **Smart Selection Detection**: Reads macOS Accessibility `AXSelectedText` first, and falls back to a brief clipboard polling loop for apps without AX support (every 25 ms, up to 250 ms, restoring the previous clipboard afterward).
 - **Context-Aware Smart Actions**: Automatically shows **Open Link** for URLs, **Send Email** for email addresses, and **Reveal in Finder** for local paths.
-- **macOS Shortcuts Support**: Auto-scans system Shortcuts that accept input; selected shortcuts appear inside a dedicated **macOS Shortcuts** submenu.
+- **macOS Shortcuts Support**: Scan for shortcuts that accept input, then choose an output mode to add them to the **macOS Shortcuts** submenu.
 
 ## Custom Searches and Pinned Actions
 
@@ -28,11 +28,19 @@ In **Preferences → Appearance & General → Custom Searches**, click **Add**. 
 
 Use HTTPS with a fixed domain and exactly one `{text}` in the path or a query parameter value. Credentials, `#` fragments, and `.` or `..` path segments are not allowed. Only when you run the action does PopMenu trim and encode the selection once: `C++ & JS` becomes `C%2B%2B%20%26%20JS`. Use trusted sites only. Queries may appear in browser history, and templates are stored in plain text in settings and backups. Do not include API keys or private tokens.
 
-Each site starts enabled as a separate action. Google Search and its `S` shortcut stay unchanged. In **Actions & Order**, filter by name or domain, toggle individual actions, and clear the filter to reorder them. Lists over 20 actions are paginated.
+Each site starts enabled as a separate action. Google Search and its `S` shortcut stay unchanged. In **Actions & Order**, filter by name or domain, toggle individual actions, and clear the filter to reorder them. Scroll the single list with the mouse or trackpad. Drag a handle to the insertion line, hold near either edge to scroll, and release to move or press Esc to cancel. **Scroll Up / Down** and ↑/↓ work without dragging. Hover over ⓘ for help; click to pin or dismiss it.
 
-In **Appearance & General → Pinned Actions**, click **Pin** to put up to six actions at the top of the menu. Reorder them independently with ↑/↓. Unpinning restores the normal position. Disabled actions keep their slots; contextual actions still require a match. You can pin the entire **macOS Shortcuts** submenu. Without a selection, the usual paste menu is unchanged.
+**Appearance & General → Badge & Trigger** groups automatic display, clipboard fallback, theme, icon and timing with the badge preview. The converter engine and menu bar icon are in **Window & Language**.
+
+In **Appearance & General → Menu & Pins**, click **Pin** to put up to 10 actions at the top of the menu. Reorder them independently with ↑/↓. Unpinning restores the normal position. Disabled actions keep their slots; contextual actions still require a match. You can pin the entire **macOS Shortcuts** submenu. Without a selection, the usual paste menu is unchanged.
 
 **Backup & Updates** exports searches and pins with your other settings. Import replaces all settings, so older backups without these fields clear searches and pins. Review the destination sites and back up your settings before importing.
+
+## Compact Selection Menu
+
+Choose **Appearance & General → Menu & Pins → Selection Menu → Compact**. **Full** is the default. Compact mode shows visible pins first, then matching smart actions. If no pins are visible, the first three available single actions in your normal order take their place. Other single actions move to **More Actions**; existing submenus stay at the top level.
+
+This does not change your pins, normal order, interface density, quick toggles, or the paste menu without a selection. Open **More Actions** to use a shortcut for an item inside it.
 
 ## Available Actions
 
@@ -45,6 +53,10 @@ All actions can be toggled and reordered individually in the Preferences window 
 | Open Link | Auto-shows when a URL is selected and opens it in your browser | `O` | On |
 | Send Email | Auto-shows when an email address is selected and opens Mail | — | On |
 | Reveal in Finder | Auto-shows when a local file or folder path is selected | `F` | On |
+
+The built-in **Copy RGB** action has been removed. To retain its switch and position for a rollback, export your settings with the old version before upgrading.
+
+An older custom search with the same name keeps its settings and appears with a **Search:** prefix. If that label is already taken, the destination domain is shown too. You can edit its URL without renaming it. New searches must use a different name.
 
 ### Search & Clipboard
 
@@ -75,16 +87,16 @@ All actions can be toggled and reordered individually in the Preferences window 
 | Chinese Converter | Convert between Simplified and Traditional Chinese (replace selection or copy; Auto / `OpenCC` / macOS native ICU selectable in Preferences) | — | On |
 | Change Case | UPPERCASE / lowercase / Capitalize Words | — | On |
 | Word Count | Display CJK characters, words, character count, and line count (and copy the summary) | — | On |
-| macOS Shortcuts | Auto-scan system Shortcuts accepting input (grouped in a submenu once enabled) | — | On (select shortcuts manually) |
+| macOS Shortcuts | Run enabled shortcuts from a submenu | — | On (choose an output mode for each shortcut) |
 
 ## macOS Shortcuts Support
 
 PopMenu can pass your selected text directly into macOS **Shortcuts**:
 
-- **Auto-Scan**: Uses `Shortcuts Events` to scan all Shortcuts configured to **Accepts Input**.
-- **Opt-In Selection**: In Preferences → **macOS Shortcuts**, click **Rescan** and check the shortcuts you want to expose. The **macOS Shortcuts** submenu appears once at least one shortcut is enabled.
-- **UUID-Based Name Sync**: Enabled shortcuts are tracked internally by UUID, so renaming a shortcut in the Shortcuts app keeps its display name in sync automatically.
-- **Execution & Output**: Passes the selected text as input; if the shortcut returns non-empty text, it is automatically copied to the clipboard with a toast notification.
+- **Scan for shortcuts**: Click **Scan** or **Rescan** to find shortcuts that accept input via `Shortcuts Events`. The scan controls stay visible as you page through results. A failed scan keeps the last successful list without marking items missing. If no scan has succeeded, only enabled shortcuts appear.
+- **Choose an output per shortcut**: Open **Appearance & General → macOS Shortcuts**. Click the current mode next to a shortcut; the fixed **Output result mode** header explains the choices. **Copy** (the default for older settings) copies nonblank text with its original spacing and falls back to preview when clipboard safety cannot be confirmed. **Preview** shows up to 240 characters or six lines. **Copy Full Text** copies the entire result. **Ignore** runs the shortcut but discards its output. **Off** removes it from the submenu.
+- **Keep your latest copy**: If PopMenu is reading a new selection via the clipboard, the clipboard has changed since the shortcut started, or its state cannot be verified, PopMenu previews the result instead of overwriting the clipboard. Starting another shortcut or disabling the macOS Shortcuts action discards pending results. Closing the preview discards the result. This does not cancel a running shortcut or prevent the shortcut itself from changing the clipboard.
+- **Name changes and backups**: You can edit enabled shortcuts without scanning again. Only a successful scan updates names by UUID and marks missing shortcuts as **Not found**; a later failure keeps the last successful names and modes. Settings backups include modes, not scan results. Only run shortcuts you trust with the selected text.
 - **Permission**: On first scan or run, allow Hammerspoon 2 to control **Shortcuts Events** in **System Settings → Privacy & Security → Automation**.
 
 ## Requirements

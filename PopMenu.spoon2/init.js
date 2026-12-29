@@ -32,7 +32,6 @@ const ACTION_DEFS = [
     { id: "openlink", icon: () => makeSymbolIcon("link"), label: "Open Link", desc: "Auto-shows when a URL is selected and opens it in browser", labelZh: "開啟連結", descZh: "選到網址時自動顯示並以瀏覽器開啟", group: "smart", smart: true, shortcut: "O", defaultEnabled: true },
     { id: "openmail", icon: () => makeSymbolIcon("envelope"), label: "Send Email", desc: "Auto-shows when an email address is selected", labelZh: "寄送郵件", descZh: "選到 Email 時自動顯示並開啟郵件", group: "smart", smart: true, defaultEnabled: true },
     { id: "revealfile", icon: () => makeSymbolIcon("folder"), label: "Reveal in Finder", desc: "Auto-shows when a local file or folder path is selected", labelZh: "在 Finder 中顯示", descZh: "選到本機檔案或資料夾路徑時自動顯示", group: "smart", smart: true, shortcut: "F", defaultEnabled: true },
-
     // Core Search & Clipboard
     { id: "search", icon: () => makeSymbolIcon("magnifyingglass"), label: "Google Search", desc: "Search selected text on Google", labelZh: "Google 搜尋", descZh: "使用 Google 搜尋選取文字", group: "core", shortcut: "S", defaultEnabled: true },
     { id: "copy", icon: () => makeSymbolIcon("doc.on.doc"), label: "Copy", desc: "Copy selected content to clipboard", labelZh: "複製", descZh: "複製選取內容到剪貼簿", group: "core", shortcut: "C", defaultEnabled: true },
@@ -53,7 +52,7 @@ const ACTION_DEFS = [
     { id: "zh_convert", icon: () => makeSymbolIcon("arrow.left.arrow.right"), label: "Chinese Converter", desc: "Convert Simplified / Traditional Chinese (replace or copy)", labelZh: "簡繁轉換器", descZh: "簡體／繁體互轉（替換選字或複製）", group: "text", defaultEnabled: true },
     { id: "case_convert", icon: () => makeSymbolIcon("textformat"), label: "Change Case", desc: "UPPERCASE / lowercase / Capitalize Words", labelZh: "大小寫轉換", descZh: "大寫 / 小寫 / 首字母大寫", group: "text", defaultEnabled: true },
     { id: "word_count", icon: () => makeSymbolIcon("number"), label: "Word Count", desc: "Show CJK characters, words, and character counts", labelZh: "字數統計", descZh: "即時顯示中文字數、英文詞數與字元數", group: "text", defaultEnabled: true },
-    { id: "shortcuts", icon: () => makeSymbolIcon("square.stack.3d.up"), label: "macOS Shortcuts", desc: "Auto-scan Shortcuts accepting input (shown in a submenu)", labelZh: "macOS 捷徑", descZh: "自動掃描支援輸入的系統捷徑（啟用後收進子選單）", group: "text", defaultEnabled: true },
+    { id: "shortcuts", icon: () => makeSymbolIcon("square.stack.3d.up"), label: "macOS Shortcuts", desc: "Scan for shortcuts and choose each output mode in Appearance & General → macOS Shortcuts.", labelZh: "macOS 捷徑", descZh: "到「外觀與一般設定 → macOS 捷徑」掃描並設定各捷徑的輸出方式。", group: "text", defaultEnabled: true },
 ];
 
 const ACTION_DEF_MAP = {};
@@ -61,7 +60,9 @@ ACTION_DEFS.forEach((d) => {
     ACTION_DEF_MAP[d.id] = d;
 });
 
-const MAX_PINS = 6;
+// Keep handling older custom searches that share the retired RGB name.
+const LEGACY_SEARCH_NAMES = new Set(["copy rgb", "複製 rgb"]);
+const MAX_PINS = 10;
 const PREFERENCES_LABEL = ["Preferences…", "偏好設定…"];
 const ENABLE_ALL_LABEL = ["Enable All Actions", "開啟全部動作"];
 
@@ -110,13 +111,14 @@ function searchNameError(name, names) {
 function builtInNames(builtIns) {
     const labels = builtIns.flatMap(d => [d.label, d.labelZh]).filter(Boolean);
     labels.push(...PREFERENCES_LABEL, ...PREFERENCES_LABEL.map(label => label.replace("…", "...")), ...ENABLE_ALL_LABEL);
-    return new Set(labels.map(label => label.toLowerCase()));
+    return new Set([...LEGACY_SEARCH_NAMES, ...labels.map(label => label.toLowerCase())]);
 }
 
 function normalizeCustomSearches(value, builtIns = ACTION_DEFS) {
     const items = [], invalidIndexes = [];
     const ids = new Set(builtIns.map(d => d.id));
     const names = builtInNames(builtIns);
+    for (const name of LEGACY_SEARCH_NAMES) names.delete(name);
     if (Array.isArray(value)) value.forEach((item, index) => {
         const id = item?.id;
         const name = typeof item?.name === "string" ? item.name.trim() : "";
@@ -133,12 +135,29 @@ function normalizeCustomSearches(value, builtIns = ACTION_DEFS) {
 }
 
 function getActionDefs(settings, builtIns = ACTION_DEFS) {
-    return builtIns.concat((settings.customSearches || []).map(({ id, name, urlTemplate }) => ({
-        id, label: name, desc: validateSearchTemplate(urlTemplate).host, group: "custom", urlTemplate,
-        icon: () => makeSymbolIcon("magnifyingglass"), defaultEnabled: true,
-    })));
+    const searches = settings.customSearches || [];
+    const names = new Set(searches.map(item => item.name.toLowerCase()));
+    return builtIns.concat(searches.map(({ id, name, urlTemplate }) => {
+        const host = validateSearchTemplate(urlTemplate).host;
+        const legacy = LEGACY_SEARCH_NAMES.has(name.toLowerCase());
+        // Even a generated prefix or host suffix can already be a saved search name.
+        function displayName(prefix) {
+            if (!legacy) return name;
+            let title = prefix + name;
+            if (names.has(title.toLowerCase())) title += ` · ${host}`;
+            while (names.has(title.toLowerCase())) title += ` · ${id}`;
+            return title;
+        }
+        return {
+            id, label: displayName("Search: "), labelZh: displayName("搜尋："),
+            desc: host, group: "custom", urlTemplate,
+            icon: () => makeSymbolIcon("magnifyingglass"), defaultEnabled: true,
+        };
+    }));
 }
 
+const SHORTCUT_OUTPUTS = ["copy", "preview", "ignore"];
+const MENU_MODES = ["full", "compact"];
 const DENSITIES = ["auto", "standard", "compact"];
 const BADGE_ICONS = ["menu", "sparkle", "bolt"];
 
@@ -160,6 +179,7 @@ function createDefaultSettings() {
         language: "en",           // "en" | "zh-Hant"
         uiFontSize: 14,           // Preferences window base font size (12-18 pt)
         uiDensity: "auto",
+        menuMode: "full",
         zhConverterEngine: "auto", // "auto" | "opencc" | "macos"
         updateCheckMode: "manual", // "manual" | "auto" (auto only notifies, never overwrites)
         dragThresholdPx: 4,
@@ -176,7 +196,7 @@ function createDefaultSettings() {
         actionEnabled,
         customSearches: [],
         pinnedActionIds: [],
-        enabledShortcuts: [], // [{ id, name }] selected by user in Preferences
+        enabledShortcuts: [], // [{ id, name, output? }]; omitted output means copy
     };
 }
 
@@ -191,6 +211,11 @@ function normalizeAutoBadgeExcludedApps(value) {
 
 function isSystemExcludedApp(bundleID) {
     return SYSTEM_EXCLUDED_APPS.has(bundleID);
+}
+
+function shortcutSetting(id, name, output = "copy") {
+    if (output === "copy") return { id, name };
+    return { id, name, output: SHORTCUT_OUTPUTS.includes(output) ? output : "ignore" };
 }
 
 function mergeSettings(saved) {
@@ -217,6 +242,7 @@ function mergeSettings(saved) {
         ? Math.min(18, Math.max(12, uiFontSize))
         : defaults.uiFontSize;
     if (!DENSITIES.includes(merged.uiDensity)) merged.uiDensity = defaults.uiDensity;
+    if (!MENU_MODES.includes(merged.menuMode)) merged.menuMode = defaults.menuMode;
     if (typeof merged.badgeTheme !== "string" || !Object.prototype.hasOwnProperty.call(BADGE_THEMES, merged.badgeTheme)) {
         merged.badgeTheme = defaults.badgeTheme;
     }
@@ -273,7 +299,7 @@ function mergeSettings(saved) {
         const seenSc = new Set();
         merged.enabledShortcuts = merged.enabledShortcuts
             .filter((item) => item && typeof item.id === "string" && item.id.trim() && typeof item.name === "string" && item.name.trim())
-            .map((item) => ({ id: item.id.trim(), name: item.name.trim() }))
+            .map((item) => shortcutSetting(item.id.trim(), item.name.trim(), item.output))
             .filter((item) => {
                 if (seenSc.has(item.id)) return false;
                 seenSc.add(item.id);
@@ -392,6 +418,8 @@ const state = {
     statusMenuBar: null,
     prefsWindow: null,
     prefsView: null,
+    shortcutRun: 0,
+    shortcutPreview: null,
     eventTap: null,
     hotkey: null,
     appListener: null,
@@ -994,90 +1022,144 @@ function scanInputShortcuts() {
         return resultText
     `;
     return runAppleScriptSubprocess(script).then((res) => {
-        if (!res || !res.success) {
-            const detail = (res && res.error) || "無法連線 Shortcuts Events";
-            console.log("[PopMenu] scanInputShortcuts failed: " + detail);
-            return {
-                ok: false,
-                shortcuts: [],
-                error: t(
-                    "Unable to scan Shortcuts. Allow Hammerspoon 2 Automation permission for Shortcuts Events.",
-                    "無法掃描捷徑，請確認已允許 Hammerspoon 2 的「自動化 → Shortcuts Events」權限"
-                ),
-                settings: state.settings,
-            };
-        }
+        if (!res?.success) return { ok: false };
         const raw = res.result || "";
         const shortcuts = [];
-        const nameById = {};
+        const seen = new Set();
         if (raw) {
             raw.split("\u001e").forEach((entry) => {
                 const idx = entry.indexOf("\u001f");
                 if (idx <= 0) return;
                 const id = entry.slice(0, idx).trim();
                 const name = entry.slice(idx + 1).trim();
-                if (!id || !name) return;
+                if (!id || !name || seen.has(id)) return;
+                seen.add(id);
                 shortcuts.push({ id, name });
-                nameById[id] = name;
             });
         }
-        // Keep renamed shortcuts in sync while preserving user opt-in selection
-        let changed = false;
-        const synced = (state.settings.enabledShortcuts || []).map((item) => {
-            if (nameById[item.id] && nameById[item.id] !== item.name) {
-                changed = true;
-                return { id: item.id, name: nameById[item.id] };
-            }
-            return item;
-        });
-        if (changed) {
-            state.settings.enabledShortcuts = synced;
-            saveSettings();
-        }
-        return { ok: true, shortcuts, settings: state.settings };
+        return { ok: true, shortcuts };
     });
 }
 
-function runMacShortcut(shortcutItem, text) {
-    if (!shortcutItem || !shortcutItem.id) return;
-    const scName = shortcutItem.name || shortcutItem.id;
-    const escapedId = escapeAppleScriptString(shortcutItem.id);
-    const escapedInput = escapeAppleScriptString(text || "");
+function copyResult(text) {
+    try {
+        if (hs.pasteboard.writeString(text) === false) return false;
+        // A manual copy must not be read back as the source app's selection.
+        stopTimer("fallbackPollTimer");
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function closeShortcutPreview(win) {
+    if (!win || state.shortcutPreview?.win !== win) return;
+    state.shortcutPreview = null;
+    try { win.destroy(); } catch (_) {}
+}
+
+function invalidateShortcutOutput() {
+    state.shortcutRun++;
+    closeShortcutPreview(state.shortcutPreview?.win);
+}
+
+function shortcutExcerpt(text) {
+    let excerpt = "", length = 0, lines = 1;
+    for (const ch of text) {
+        const isCRLF = ch === "\n" && excerpt.endsWith("\r");
+        if (!isCRLF && /[\r\n\u2028\u2029]/.test(ch)) lines++;
+        if (++length > 240 || lines > 6) return excerpt + "…";
+        excerpt += ch;
+    }
+    return excerpt;
+}
+
+function showShortcutPreview(name, text, reason) {
+    let win;
+    try {
+        const screen = hs.mouse.getCurrentScreen()?.frame || preferencesScreen();
+        const w = Math.min(520, screen.w - 24), h = Math.min(284, screen.h - 24);
+        win = hs.ui.window({ x: screen.x + (screen.w - w) / 2, y: screen.y + (screen.h - h) / 2, w, h });
+        state.shortcutPreview = { win, text };
+        win.titled(true).windowTitle(name).closable(true).allowKeyboardFocus(true).level("floating")
+            .onHide(() => closeShortcutPreview(win))
+            .onDestroy(() => { if (state.shortcutPreview?.win === win) state.shortcutPreview = null; });
+        win.vstack(() => {
+            if (reason) win.text(reason);
+            win.text(shortcutExcerpt(text)).frame({ w: "fill", h: "fill" });
+            win.hstack(() => {
+                win.spacer();
+                win.button(t("Close", "關閉")).onClick(() => closeShortcutPreview(win));
+                win.button(t("Copy Full Text", "複製全文")).onClick(() => {
+                    const current = state.shortcutPreview;
+                    if (current?.win !== win) return;
+                    if (copyResult(current.text)) closeShortcutPreview(win);
+                    else showToast(t("Copy failed", "複製失敗"));
+                });
+            }).spacing(10);
+        }).spacing(12).padding(16);
+        win.show();
+    } catch (_) {
+        closeShortcutPreview(win);
+        showToast(t("Unable to preview shortcut result", "無法預覽捷徑結果"));
+    }
+}
+
+async function runMacShortcut(shortcutItem, text) {
+    const { id, output = "copy" } = shortcutItem;
+    const settings = state.settings;
+    if (!settings.enabledShortcuts.includes(shortcutItem) || !settings.actionEnabled.shortcuts) return;
+    invalidateShortcutOutput();
+    const run = state.shortcutRun;
+    const before = output === "copy" ? pasteboardChangeCount() : null;
+    // Success is text, failures are numeric AppleScript codes, never the raw error (which may echo input).
     const script = `
-        tell application "Shortcuts Events"
-            set sc to first shortcut whose id is "${escapedId}"
-            set outVal to run sc with input "${escapedInput}"
-            try
-                return outVal as text
-            on error
-                return ""
-            end try
-        end tell
+        try
+            tell application "Shortcuts Events"
+                set sc to first shortcut whose id is "${escapeAppleScriptString(id)}"
+                set outVal to run sc with input "${escapeAppleScriptString(text)}"
+            end tell
+        on error errMsg number errNum
+            return errNum
+        end try
+        try
+            if outVal is missing value then return ""
+            return outVal as text
+        on error
+            return ""
+        end try
     `;
-    hs.osascript.applescript(script).then((res) => {
-        if (!res || !res.success) {
-            const detail = (res && (res.error || res.raw)) || t("Execution failed", "執行失敗");
-            showToast(
-                t(
-                    `Shortcut "${scName}" failed: ${truncateLabel(String(detail), 42)}`,
-                    `捷徑「${scName}」執行失敗：${truncateLabel(String(detail), 42)}`
-                ),
-                2.6
-            );
-            console.log("[PopMenu] Shortcut error (" + scName + "): " + JSON.stringify(res));
+    let res;
+    try {
+        res = await hs.osascript.applescript(script);
+    } catch (_) { /* Handled below, after checking whether this run is still current. */ }
+    if (run !== state.shortcutRun || settings !== state.settings || !settings.actionEnabled.shortcuts ||
+        !settings.enabledShortcuts.includes(shortcutItem) || (shortcutItem.output || "copy") !== output) return;
+    if (!res?.success || typeof res.result === "number") {
+        const code = res?.success ? res.result : Number(/\((-?\d+)\)\s*$/.exec(res?.raw || "")?.[1]);
+        if (code === -128) return;
+        showToast(code === -1743
+            ? t("Allow Automation → Shortcuts Events for Hammerspoon 2", "請允許 Hammerspoon 2 的「自動化 → Shortcuts Events」權限")
+            : t("Shortcut failed. Try scanning again.", "捷徑執行失敗，請嘗試重新掃描。"), 2.6);
+        return;
+    }
+    const result = res.result;
+    if (output === "ignore" || typeof result !== "string" || !result.trim()) {
+        showToast(t("Shortcut completed", "捷徑執行完成"));
+        return;
+    }
+    let reason;
+    if (output === "copy") {
+        if (state.fallbackPollTimer) {
+            reason = t("Reading a new selection. Not copied.", "正在讀取新選字，未自動複製。");
+        } else if (!Number.isFinite(before) || pasteboardChangeCount() !== before) {
+            reason = t("Clipboard changed or unavailable. Not copied.", "剪貼簿已變更或無法確認，未自動複製。");
+        } else if (copyResult(result)) {
+            showToast(t("Shortcut result copied", "已複製捷徑結果"));
             return;
-        }
-        const out = typeof res.result === "string" ? res.result.trim() : "";
-        if (out && out !== "missing value") {
-            hs.pasteboard.writeString(out);
-            showToast(
-                t(`Ran "${scName}" and copied result`, `已執行「${scName}」並複製結果`),
-                1.8
-            );
-        } else {
-            showToast(t(`Ran "${scName}"`, `已執行「${scName}」`), 1.4);
-        }
-    });
+        } else reason = t("Copy failed. Try again below.", "複製失敗，請按下方按鈕重試。");
+    }
+    showShortcutPreview(shortcutItem.name, result, reason);
 }
 
 function revealInFinder(pathStr) {
@@ -1523,7 +1605,7 @@ function currentActionMap() {
 
 function customSearchItem(def, text) {
     return {
-        title: def.label,
+        title: actionLabel(def),
         icon: def.icon(),
         fn: () => {
             const url = buildSearchURL(def.urlTemplate, text);
@@ -1533,6 +1615,42 @@ function customSearchItem(def, text) {
             showToast(t("Unable to open custom search", "無法開啟自訂搜尋"));
         },
     };
+}
+
+function groupedMenuItems(entries) {
+    const items = [];
+    let previous;
+    for (const { def, item } of entries) {
+        if (items.length && previous !== def.group) items.push({ title: "-" });
+        items.push(item);
+        previous = def.group;
+    }
+    return items;
+}
+
+function arrangeMenu(pinned, remaining, compact) {
+    const items = [];
+    function append(section) {
+        if (!section.length) return;
+        if (items.length) items.push({ title: "-" });
+        items.push(...section);
+    }
+    if (!compact) {
+        append(pinned);
+        append(groupedMenuItems(remaining));
+        return items;
+    }
+    const smart = [], singles = [], submenus = [];
+    for (const entry of remaining) {
+        if (entry.def.smart) smart.push(entry.item);
+        else if (entry.item.menu) submenus.push(entry.item);
+        else singles.push(entry);
+    }
+    append(pinned.length ? pinned : singles.splice(0, 3).map(entry => entry.item));
+    append(smart);
+    if (singles.length) submenus.unshift({ title: t("More Actions", "更多動作"), menu: groupedMenuItems(singles) });
+    append(submenus);
+    return items;
 }
 
 function buildPopupMenu(session) {
@@ -1556,27 +1674,22 @@ function buildPopupMenu(session) {
         const definitions = currentActionMap();
         const pins = state.settings.pinnedActionIds;
         const pinned = new Map();
-        let lastGroup = null;
+        const remaining = [];
         for (const id of order) {
             const def = definitions.get(id);
             if (!def || enabledMap[id] === false) continue;
             const item = def.group === "custom" ? customSearchItem(def, text) : buildSingleActionMenuItem(id, ctx);
             if (!item) continue;
-            if (pins.includes(id)) {
-                pinned.set(id, item);
-                continue;
-            }
-            if (lastGroup !== null && def.group !== lastGroup) items.push({ title: "-" });
-            items.push(item);
-            lastGroup = def.group;
+            if (pins.includes(id)) pinned.set(id, item);
+            else remaining.push({ def, item });
         }
-        if (pinned.size) {
-            if (items.length) items.unshift({ title: "-" });
-            items.unshift(...pins.map(id => pinned.get(id)).filter(Boolean));
-        }
-
+        const compact = state.settings.menuMode === "compact";
+        items.push(...arrangeMenu(pins.map(id => pinned.get(id)).filter(Boolean), remaining, compact));
         if (items.length === 0) {
-            items.push({ title: t("(All actions are disabled)", "（所有動作皆已停用）"), disabled: true });
+            const title = compact && order.some(id => enabledMap[id] !== false)
+                ? t("(No applicable actions)", "（沒有適用的動作）")
+                : t("(All actions are disabled)", "（所有動作皆已停用）");
+            items.push({ title, disabled: true });
         }
     } else {
         items.push({ title: t("(No text selected)", "（未偵測到選取文字）"), disabled: true });
@@ -2015,7 +2128,20 @@ function importSettingsFromFile(isCurrent) {
                     parsed.pinnedActionIds.some(id => typeof id !== "string" || !id.trim()))) {
                     return { ok: false, error: t("Invalid pinnedActionIds", "無效的 pinnedActionIds") };
                 }
-                state.settings = mergeSettings(parsed);
+                if (parsed.menuMode !== undefined && !MENU_MODES.includes(parsed.menuMode)) {
+                    return { ok: false, error: t("Invalid menuMode", "無效的 menuMode") };
+                }
+                if (parsed.enabledShortcuts !== undefined) {
+                    if (!Array.isArray(parsed.enabledShortcuts)) {
+                        return { ok: false, error: t("Invalid enabledShortcuts", "無效的 enabledShortcuts") };
+                    }
+                    const invalid = parsed.enabledShortcuts.findIndex(item =>
+                        item?.output !== undefined && !SHORTCUT_OUTPUTS.includes(item.output));
+                    if (invalid >= 0) return { ok: false, error: t("Invalid ", "無效的 ") + `enabledShortcuts[${invalid}].output` };
+                }
+                const imported = mergeSettings(parsed);
+                invalidateShortcutOutput();
+                state.settings = imported;
                 saveSettings();
                 if (!state.settings.enabled) hideBadge();
                 rebuildBadgeAppearance(false);
@@ -2051,6 +2177,7 @@ const PREFERENCE_KEYS = new Set([
     "language",
     "uiFontSize",
     "uiDensity",
+    "menuMode",
     "zhConverterEngine",
     "updateCheckMode",
     "autoBadgeExcludedApps",
@@ -2071,6 +2198,7 @@ function createPreferencesController(deps) {
     function setPreference(key, value) {
         if (!PREFERENCE_KEYS.has(key)) return currentState.settings;
         if (key === "uiDensity" && !DENSITIES.includes(value)) return currentState.settings;
+        if (key === "menuMode" && !MENU_MODES.includes(value)) return currentState.settings;
         if (key === "badgeTheme" && (typeof value !== "string" || !Object.prototype.hasOwnProperty.call(BADGE_THEMES, value))) return currentState.settings;
         if (key === "badgeIcon" && !BADGE_ICONS.includes(value)) return currentState.settings;
         if (key === "language" && !["en", "zh-Hant"].includes(value)) return currentState.settings;
@@ -2101,6 +2229,7 @@ function createPreferencesController(deps) {
 
     function setActionEnabled(id, enabled) {
         if (!knownAction(id)) return currentState.settings;
+        if (id === "shortcuts" && !enabled) deps.invalidateShortcutOutput?.();
         currentState.settings.actionEnabled[id] = !!enabled;
         return save();
     }
@@ -2137,6 +2266,7 @@ function createPreferencesController(deps) {
         const existing = searches.find(item => item.id === id);
         if (id !== undefined && !existing) return { ok: false, error: "missing" };
         const names = builtInNames(deps.actionDefs);
+        if (existing?.name === name && LEGACY_SEARCH_NAMES.has(name.toLowerCase())) names.delete(name.toLowerCase());
         for (const item of searches) if (item !== existing) names.add(item.name.toLowerCase());
         const error = searchNameError(name, names);
         if (error) return { ok: false, error };
@@ -2190,6 +2320,7 @@ function createPreferencesController(deps) {
     }
 
     function resetPreferences() {
+        deps.invalidateShortcutOutput?.();
         currentState.settings = makeDefaults();
         save();
         deps.rebuildBadgeAppearance(false);
@@ -2229,21 +2360,40 @@ function createPreferencesController(deps) {
         }
     }
 
-    function toggleShortcut(id, name, enabled) {
+    function setShortcutMode(id, name, mode) {
         id = typeof id === "string" ? id.trim() : "";
-        name = typeof name === "string" ? name.trim() : id;
-        const list = Array.isArray(currentState.settings.enabledShortcuts)
-            ? [...currentState.settings.enabledShortcuts]
-            : [];
-        const index = list.findIndex((item) => item.id === id);
-        if (enabled) {
-            if (index === -1 && id) list.push({ id, name });
-            else if (index >= 0) list[index] = { id, name };
-        } else if (index >= 0) {
-            list.splice(index, 1);
+        name = typeof name === "string" ? name.trim() : "";
+        if (!id || !name || (mode !== "off" && !SHORTCUT_OUTPUTS.includes(mode))) {
+            return { ok: false, error: "shortcut" };
         }
-        currentState.settings.enabledShortcuts = list;
-        return save();
+        const list = currentState.settings.enabledShortcuts;
+        const index = list.findIndex(item => item.id === id);
+        if (mode === "off") {
+            if (index < 0) return { ok: true };
+            list.splice(index, 1);
+        } else {
+            const next = shortcutSetting(id, name, mode);
+            if (index < 0) list.push(next);
+            else {
+                if (list[index].name === name && list[index].output === next.output) return { ok: true };
+                list[index] = next;
+            }
+        }
+        save();
+        return { ok: true };
+    }
+
+    function syncShortcutNames(shortcuts) {
+        const names = new Map(shortcuts.map(item => [item.id, item.name]));
+        let changed = false;
+        for (const item of currentState.settings.enabledShortcuts) {
+            const name = names.get(item.id);
+            if (name && name !== item.name) {
+                item.name = name;
+                changed = true;
+            }
+        }
+        if (changed) save();
     }
 
     return {
@@ -2265,7 +2415,8 @@ function createPreferencesController(deps) {
         resetPreferences,
         listRunningApps,
         loadRunningAppIcon,
-        toggleShortcut,
+        setShortcutMode,
+        syncShortcutNames,
     };
 }
 
@@ -2275,6 +2426,7 @@ function createLivePreferencesController() {
         actionDefs: ACTION_DEFS,
         saveSettings,
         defaults: createDefaultSettings,
+        invalidateShortcutOutput,
         hideBadge,
         rebuildBadgeAppearance,
         refreshStatusBar,
@@ -2312,6 +2464,8 @@ function buildPreferencesWindow(layout, navigation) {
                 { text: t("Sample preview text", "範例預覽文字"), html: null, targetApp: hs.application.frontmost(), pos: hs.mouse.absolutePosition() },
                 3.5
             ),
+            hasEventWatcher: () => !!state.eventTap,
+            screenForFrame: preferencesScreen,
             scanShortcuts: scanInputShortcuts,
             exportSettings: exportSettingsToFile,
             importSettings: importSettingsFromFile,
@@ -2319,7 +2473,7 @@ function buildPreferencesWindow(layout, navigation) {
             relayout: (page) => {
                 if (state.prefsWindow !== win) return;
                 const position = win.getFrame();
-                const next = preferencesLayout(preferencesScreen(position), state.settings.actionOrder.length, state.settings, position, page.tab);
+                const next = preferencesLayout(preferencesScreen(position), state.settings.actionOrder.length, state.settings, position);
                 if (next.key === layout.key) return false;
                 buildPreferencesWindow(next, page);
                 state.prefsWindow.show();
@@ -2381,6 +2535,7 @@ function startEventWatcher() {
             if (code === ET.keyDown || code === ET.scrollWheel || code === ET.rightMouseDown) {
                 stopTimer("fallbackPollTimer");
                 if (state.badgeShowing) hideBadge();
+                state.prefsView?.handleEvent(event);
                 return;
             }
 
@@ -2396,6 +2551,12 @@ function startEventWatcher() {
                 stopTimer("captureTimer");
                 stopTimer("fallbackPollTimer");
 
+                if (state.prefsView?.handleEvent(event)) {
+                    state.downPos = state.lastClickPos = null;
+                    state.lastClickTime = state.clickCount = 0;
+                    state.didDrag = false;
+                    return;
+                }
                 const now = hs.timer.secondsSinceEpoch();
                 const dblInterval = (hs.eventtap.doubleClickInterval() || 0.5) + 0.08;
                 if (
@@ -2414,6 +2575,8 @@ function startEventWatcher() {
                 return;
             }
 
+            // A press inside Preferences never seeds a selection, even after Esc or window teardown.
+            if (!state.downPos && state.prefsView?.handleEvent(event)) return;
             if (code === ET.leftMouseDragged) {
                 if (state.downPos && !state.didDrag) {
                     const threshold = state.settings.dragThresholdPx || 4;
@@ -2509,8 +2672,7 @@ function buildQuickToggleSubmenu() {
             checked: enabledMap[def.id] !== false,
             fn: () => {
                 if (state.settings.actionEnabled !== enabledMap || !Object.hasOwn(enabledMap, def.id)) return;
-                enabledMap[def.id] = enabledMap[def.id] === false;
-                saveSettings();
+                createLivePreferencesController().setActionEnabled(def.id, enabledMap[def.id] === false);
                 state.prefsView?.refresh();
                 showToast(
                     (state.settings.actionEnabled[def.id] ? t("Enabled: ", "已開啟：") : t("Disabled: ", "已停用：")) +
@@ -2785,6 +2947,7 @@ function start() {
     state.appListener = (app) => {
         // didActivate can arrive after selection starts in the newly focused app.
         const pid = appPID(app);
+        if (app?.bundleID !== "net.tenshu.Hammerspoon-2") state.prefsView?.cancelDrag();
         if (!pid || pid !== state.capturePID) stopTimer("captureTimer");
         if (!pid || pid !== state.fallbackPID) stopTimer("fallbackPollTimer");
         if (state.badgeShowing && (!pid || pid !== appPID(state.session.targetApp))) hideBadge();
@@ -2809,6 +2972,7 @@ function shutdown() {
 }
 
 function stop() {
+    invalidateShortcutOutput();
     hideBadge();
     closePreferencesWindow(true);
     stopTimer("captureTimer");
