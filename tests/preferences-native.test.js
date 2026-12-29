@@ -582,7 +582,7 @@ test("preferences: cancellation and invalid JSON preserve settings, valid import
     }
     assert.equal(ui.settings.uiDensity, "compact");
     assert.equal(ui.settings.uiFontSize, 18);
-    assert.equal(ui.settings.actionOrder.length, 21);
+    assert.equal(ui.settings.actionOrder.length, 20);
     assert.equal(ui.buttons("Import").length, 1);
     assert.ok(ui.texts().includes("layout.json"));
 });
@@ -1022,13 +1022,13 @@ test("preferences: every action remains reachable across sizes, densities and la
         }
         for (const language of ["en", "zh-Hant"]) {
             const zh = language === "zh-Hant";
-            const ui = preferences(t, { language, uiDensity, uiFontSize, customSearches: sites(29) }, screen);
+            const ui = preferences(t, { language, uiDensity, uiFontSize, customSearches: sites(30) }, screen);
             assertActionList(ui);
             const seen = new Set(ui.texts().filter(text => text.startsWith("Site ")));
             scrollToEnd(ui, () => ui.texts().filter(text => text.startsWith("Site ")).forEach(name => seen.add(name)));
-            assert.deepEqual([...seen], sites(29).map(item => item.name));
+            assert.deepEqual([...seen], sites(30).map(item => item.name));
             ui.click(zh ? "關閉" : "Off", numbers(ui).length - 1);
-            assert.equal(ui.settings.actionEnabled["custom:29"], false);
+            assert.equal(ui.settings.actionEnabled["custom:30"], false);
             ui.click(zh ? "全部開啟" : "Enable All");
             assert.ok(Object.values(ui.settings.actionEnabled).every(Boolean));
             assert.equal(ui.created, 1);
@@ -1061,28 +1061,38 @@ function actionRow(ui, label) {
 }
 
 for (const zh of [false, true]) {
-    test(`preferences: reach last conversion and distinguish legacy searches (${zh})`, t => {
+    test(`preferences: find timestamp by old names and distinguish legacy searches (${zh})`, t => {
         const name = zh ? "複製 RGB" : "Copy RGB";
         const ui = preferences(t, { language: zh ? "zh-Hant" : "en" });
-        const index = actionRow(ui, zh ? "複製本地時間" : "Copy Local Time");
-        ui.click(zh ? "開啟" : "On", index);
-        assert.equal(ui.settings.actionEnabled.unix_local, true);
-        assert.equal(ui.settings.actionEnabled.hex_rgb, false);
-        ui.click("↑", ui.buttons("↑").length - 1);
-        assert.equal(ui.settings.actionOrder[19], "unix_local");
+        const label = zh ? "時間戳轉本地時間" : "Timestamp to Local Time";
+        assert.equal(actionRow(ui, label), 3);
+        for (const term of ["複製本地時間", "Copy Local Time", "Unix", "timestamp"]) {
+            ui.click(zh ? "搜尋動作…" : "Search Actions…");
+            ui.submit(0, term);
+            assert.deepEqual(numbers(ui), [4]);
+            assert.ok(ui.texts().includes(label));
+            ui.help().hover(true);
+            assert.ok(ui.texts().some(s => /10.*13/.test(s) && /複製|copy/i.test(s)));
+            ui.click(zh ? "清除搜尋" : "Clear Search");
+        }
+        ui.click(zh ? "關閉" : "Off", 3);
+        assert.equal(ui.settings.actionEnabled.unix_local, false);
+        assert.ok(!Object.hasOwn(ui.settings.actionEnabled, "hex_rgb"));
+        ui.click("↑", 2);
+        assert.equal(ui.settings.actionOrder[2], "unix_local");
         ui.click(zh ? "全部開啟" : "Enable All");
-        assert.equal(Object.keys(ui.settings.actionEnabled).length, 21);
+        assert.equal(Object.keys(ui.settings.actionEnabled).length, 20);
         assert.ok(Object.values(ui.settings.actionEnabled).every(Boolean));
         const custom = preferences(t, { language: zh ? "zh-Hant" : "en", customSearches: [{ ...sites(1)[0], name }] });
         custom.click(zh ? "搜尋動作…" : "Search Actions…");
         custom.submit(0, "RGB");
-        assert.ok(custom.texts().includes(name));
+        assert.ok(!custom.texts().includes(name));
         assert.ok(custom.texts().includes(zh ? `搜尋：${name}` : `Search: ${name}`));
     });
 }
 
 test("preferences: one-row scrolling reuses controls and tracks moves at each edge", t => {
-    const ui = preferences(t, { customSearches: sites(19) }, thirteenRows);
+    const ui = preferences(t, { customSearches: sites(20) }, thirteenRows);
     assert.ok(ui.texts().some(s => s.includes("1–13 / 40")));
     const firstSwitch = ui.buttons("Off")[0];
     ui.click("↓", 12);
@@ -1095,7 +1105,7 @@ test("preferences: one-row scrolling reuses controls and tracks moves at each ed
     scrollToEnd(ui);
     assert.ok(ui.texts().some(s => s.includes("28–40 / 40")));
     firstSwitch.press();
-    assert.equal(ui.settings.actionEnabled["custom:7"], false);
+    assert.equal(ui.settings.actionEnabled["custom:8"], false);
     assert.equal(ui.settings.actionEnabled.openlink, true);
     assert.equal(ui.created, 1);
 });
@@ -1151,7 +1161,7 @@ test("preferences: help on hover, click pins without toggling and recycled rows 
 });
 
 function gestureWindow(t, settings = {}) {
-    const ui = preferences(t, { customSearches: sites(19), ...settings }, thirteenRows);
+    const ui = preferences(t, { customSearches: sites(20), ...settings }, thirteenRows);
     const app = { pid: 10, bundleID: "net.tenshu.Hammerspoon-2" };
     ui.top = { pid: 10, title: "PopMenu Preferences", isFocused: true, isVisible: true };
     ui.front = app;
@@ -1269,7 +1279,7 @@ for (const [from, to] of [[30, 2], [2, 40]]) {
         ui.send(2, drop);
         ui.send(2, drop);
         assert.equal(ui.writes, 1);
-        assert.equal(ui.settings.actionOrder[to - 1], from === 30 ? "custom:9" : "openmail");
+        assert.equal(ui.settings.actionOrder[to - 1], from === 30 ? "custom:10" : "openmail");
         assert.deepEqual(ui.settings.pinnedActionIds, ["openmail"]);
         assert.ok(timer.stopped);
         assert.equal(ui.reads, 0);
@@ -1591,6 +1601,8 @@ test("backup: export reset import restores shortcuts, search and pins with both 
     assert.deepEqual(ui.settings.customSearches, []);
     assert.deepEqual(ui.settings.pinnedActionIds, []);
     assert.equal(ui.settings.menuMode, "full");
+    assert.equal(ui.settings.actionOrder[3], "unix_local");
+    assert.equal(ui.settings.actionEnabled.unix_local, true);
     general(ui, "Backup & Updates");
     ui.click("Import");
     finish("/example/settings.json");
@@ -1628,14 +1640,15 @@ test("backup: same-size replacement renews definitions and invalidates pending e
     assert.deepEqual(ui.settings.pinnedActionIds, []);
     assert.deepEqual(ui.settings.autoBadgeExcludedApps, ["test.App"]);
     assert.equal(ui.settings.actionEnabled.copy, false);
-    assert.equal(ui.settings.actionOrder.length, 21);
+    assert.equal(ui.settings.actionOrder.length, 20);
 });
 
 test("backup: import preserves the pinned legacy search and its disabled state", async t => {
     const ui = preferences(t);
     const finish = mockFileDialog();
     const legacy = { ...sites(1)[0], name: "Copy Local Time" };
-    const fields = { customSearches: [legacy], pinnedActionIds: [legacy.id], actionOrder: [legacy.id], actionEnabled: { [legacy.id]: false } };
+    const fields = { customSearches: [legacy], pinnedActionIds: ["hex_rgb", legacy.id], actionOrder: [legacy.id, "hex_rgb"],
+        actionEnabled: { [legacy.id]: false, hex_rgb: true, unix_local: false } };
     hs.osascript = { javascript: async () => ({ success: true, result: JSON.stringify(fields) }) };
     general(ui, "Backup & Updates");
     ui.click("Import");
@@ -1645,6 +1658,9 @@ test("backup: import preserves the pinned legacy search and its disabled state",
     assert.deepEqual(ui.settings.pinnedActionIds, [legacy.id]);
     assert.equal(ui.settings.actionEnabled[legacy.id], false);
     assert.equal(ui.settings.actionOrder[0], legacy.id);
+    assert.equal(ui.settings.actionOrder.at(-1), "unix_local");
+    assert.equal(ui.settings.actionEnabled.unix_local, false);
+    assert.ok(!Object.hasOwn(ui.settings.actionEnabled, "hex_rgb"));
     ui.click("Actions & Order");
     assert.ok(ui.texts().includes("Search: Copy Local Time"));
 });

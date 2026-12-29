@@ -53,10 +53,11 @@ All actions can be toggled and reordered individually in the Preferences window 
 | Open Link | Auto-shows when a URL is selected and opens it in your browser | `O` | On |
 | Send Email | Auto-shows when an email address is selected and opens Mail | — | On |
 | Reveal in Finder | Auto-shows when a local file or folder path is selected | `F` | On |
-| Copy RGB | `#AbC` → `rgb(170, 187, 204)`; also accepts six hex digits after `#` | — | Off |
-| Copy Local Time | Unix seconds or milliseconds → local date, time and UTC offset | — | Off |
+| Timestamp to Local Time | Unix seconds or milliseconds → local date, time and UTC offset | — | On |
 
-Enable either conversion in **Actions & Order**. The menu previews the result; click to copy it without opening a site or replacing the selection. The entire selection must match after trimming, with at most 64 UTF-16 code units before trimming.
+On a fresh install or reset, the timestamp action is fourth. Upgrades and imports keep your saved order and switches. If the action is missing from an existing list, it goes at the end. Search **Actions & Order** for `Copy Local Time` or `Unix` to find it. The menu previews the result; click to copy it without replacing the selection. The entire selection must match after trimming, with at most 64 UTF-16 code units before trimming.
+
+The built-in **Copy RGB** action has been removed. To retain its switch and position for a rollback, export your settings with the old version before upgrading.
 
 Timestamps must have 10 digits (seconds) or 13 digits (milliseconds), no leading zero, and fall between `1000000000` seconds inclusive and `4102444800` exclusive. For example, `1700000000123` in Taipei gives `2023-11-15 06:13:20.123 +08:00`. Some phone numbers and IDs also match, so check the date first.
 

@@ -481,7 +481,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const ordered = settings.actionOrder.map((id) => definitions.get(id)).filter(Boolean);
         const search = query.toLowerCase();
         return ordered.flatMap((item, index) => {
-            if (search && ![item.id, item.label, item.labelZh, item.desc, item.descZh]
+            if (search && ![item.id, item.label, item.labelZh, item.desc, item.descZh, ...(item.aliases || [])]
                 .some((text) => typeof text === "string" && text.toLowerCase().includes(search))) return [];
             const enabled = settings.actionEnabled[item.id] !== false;
             const move = delta => moveTo(item.id, index, index + delta);
