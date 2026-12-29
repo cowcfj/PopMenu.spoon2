@@ -66,11 +66,11 @@ const urlTemplate = "https://example.org?q={text}";
 
 test("custom search: unchanged legacy conversion names allow template edits, not new collisions", () => {
     const legacy = { id: "custom:1", name: "Copy RGB", urlTemplate };
-    const actionDefs = [{ id: "unix_local", label: "Timestamp to Local Time", labelZh: "時間戳轉本地時間" }, { id: "copy", label: "Copy" }];
+    const actionDefs = [{ id: "copy", label: "Copy" }];
     const { controller, state, saves } = makeController({ customSearches: [legacy] }, { actionDefs });
     const changed = { ...legacy, urlTemplate: "https://docs.example.org/{text}" };
     assert.deepEqual(controller.saveCustomSearch(changed), { ok: true, id: legacy.id });
-    for (const name of ["COPY RGB", "複製 RGB", "copy local time", "複製本地時間", "timestamp to local time", "時間戳轉本地時間", "Copy"]) {
+    for (const name of ["COPY RGB", "複製 RGB", "Copy"]) {
         assert.equal(controller.saveCustomSearch({ name, urlTemplate }).error, "duplicate");
         assert.equal(controller.saveCustomSearch({ ...changed, name }).error, "duplicate");
     }
@@ -149,18 +149,18 @@ test("custom search: fixed menu commands cannot be mistaken for searches", () =>
 test("pins: bounded ordered membership independent of normal order", () => {
     const { controller: c, state, saves } = makeController();
     assert.equal(typeof c.setActionPinned, "function");
-    for (let i = 1; i <= 4; i++) c.saveCustomSearch({ name: `Site ${i}`, urlTemplate });
+    for (let i = 1; i <= 8; i++) c.saveCustomSearch({ name: `Site ${i}`, urlTemplate });
     const order = [...state.settings.actionOrder];
-    for (const id of order.slice(0, 6)) assert.deepEqual(c.setActionPinned(id, true), { ok: true, id });
-    assert.equal(saves(), 10);
-    assert.deepEqual(c.setActionPinned(order[6], true), { ok: false, error: "limit" });
-    for (const args of [["copy", true], ["none", true], [order[6], false], ["copy", 0]]) c.setActionPinned(...args);
-    for (const args of [["copy", -1], [order[5], 1], ["none", 1], ["copy", 2], ["copy", "1"]]) c.movePinnedAction(...args);
-    assert.equal(saves(), 10);
+    for (const id of order.slice(0, 10)) assert.deepEqual(c.setActionPinned(id, true), { ok: true, id });
+    assert.equal(saves(), 18);
+    assert.deepEqual(c.setActionPinned(order[10], true), { ok: false, error: "limit" });
+    for (const args of [["copy", true], ["none", true], [order[10], false], ["copy", 0]]) c.setActionPinned(...args);
+    for (const args of [["copy", -1], [order[9], 1], ["none", 1], ["copy", 2], ["copy", "1"]]) c.movePinnedAction(...args);
+    assert.equal(saves(), 18);
     assert.deepEqual(c.movePinnedAction("paste", -1), { ok: true, id: "paste" });
     c.setActionPinned("copy", false);
-    c.setActionPinned(order[6], true);
-    assert.equal(saves(), 13);
+    c.setActionPinned(order[10], true);
+    assert.equal(saves(), 21);
     assert.deepEqual(state.settings.pinnedActionIds, ["paste", "cut", ...order.slice(3)]);
     assert.deepEqual(state.settings.actionOrder, order);
     c.resetPreferences();

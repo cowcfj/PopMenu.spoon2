@@ -610,7 +610,7 @@ test("preferences: cancellation and invalid JSON preserve settings, valid import
     }
     assert.equal(ui.settings.uiDensity, "compact");
     assert.equal(ui.settings.uiFontSize, 18);
-    assert.equal(ui.settings.actionOrder.length, 20);
+    assert.equal(ui.settings.actionOrder.length, 19);
     assert.equal(ui.buttons("Import").length, 1);
     assert.ok(ui.texts().includes("layout.json"));
 });
@@ -898,8 +898,8 @@ for (const zh of [false, true]) {
         assert.equal(ui.buttons(zh ? "說明" : "Help").length, numbers(ui).length);
         hit.press();
         // The same rightmost 40pt now belongs to the fourth row's down arrow.
-        assert.equal(ui.settings.actionOrder[4], "unix_local");
-        assert.equal(ui.settings.actionEnabled.unix_local, true);
+        assert.equal(ui.settings.actionOrder[4], "search");
+        assert.equal(ui.settings.actionEnabled.search, true);
     });
 }
 
@@ -1034,9 +1034,9 @@ test("preferences: single arrows, search and General never leave an empty half o
     assert.notEqual(frame.fill.value, "clear");
 });
 
-test("preferences: switches use 64pt halves at 14pt without shrinking General or rebuilding", (t) => {
+test("preferences: switches align with General cells at 14pt without rebuilding", (t) => {
     const ui = preferences(t);
-    for (const button of [...ui.buttons("On"), ...ui.buttons("Off")]) assert.equal(button.size.w, 64);
+    for (const button of [...ui.buttons("On"), ...ui.buttons("Off")]) assert.equal(button.size.w, 96);
     assert.equal(ui.buttons("↓")[0].size.w, 40);
     ui.click("Appearance & General");
     assert.equal(ui.buttons("Configure…")[0].size.w, 96);
@@ -1057,13 +1057,45 @@ test("preferences: all seven General buttons share a fixed trailing column indep
         const column = pair.parent.parent;
         assert.deepEqual(column.size, pair.parent.size, "the outer layer must not share elastic space with the row spacer");
         assert.equal(pair.size.w, 2 * button.size.w);
-        const [spacer, group] = ui.children(pair.parent);
-        assert.equal(spacer.kind, "spacer");
+        const [leading, group] = ui.children(pair.parent);
+        assert.equal(leading.size.w, button.size.w);
         assert.equal(group, pair);
         assert.ok(column.size.w >= group.size.w);
-        const [, switches, gap, arrows] = ui.children(ui.children(column).at(-2));
+        const [switches, gap, arrows] = ui.children(ui.children(column).find(layer =>
+            layer.kind === "horizontal" && ui.children(layer)[0]?.kind === "layer" && ui.children(layer).length === 3));
         assert.ok(switches.size.w + gap.size.w + arrows.size.w <= column.size.w);
-        assert.equal(switches.size.w, 128);
+        assert.equal(switches.size.w, 192);
+    }
+});
+
+test("preferences: English and middle choices each have one continuous pointer target", t => {
+    const ui = preferences(t, { language: "zh-Hant" });
+    ui.click("外觀與一般設定");
+    for (const [section, targets] of [["語言與視窗", ["標準", "OpenCC", "English"]],
+        ["Badge & Trigger", ["Amber", "✦ Star"]]]) {
+        openSection(ui, section);
+        for (const label of targets) {
+            const button = ui.buttons(label)[0];
+            const group = button.parent.parent;
+            const column = group.parent.kind === "layer" ? group.parent : group.parent.parent;
+            const strip = ui.children(column).at(-1);
+            const cells = ui.children(strip);
+            const w = button.size.w;
+            let right = 0;
+            const hits = [];
+            for (const cell of cells.slice().reverse()) {
+                if (right < 2 * w && right + cell.size.w > w) hits.push(cell);
+                right += cell.size.w;
+            }
+            assert.deepEqual(hits.map(c => c.size.w), [w], label);
+            hits[0].press();
+            if (label === "English") assert.equal(ui.settings.language, "en");
+            if (label === "標準") assert.equal(ui.settings.uiDensity, "standard");
+            if (label === "OpenCC") assert.equal(ui.settings.zhConverterEngine, "opencc");
+            if (label === "Amber") assert.equal(ui.settings.badgeTheme, "amber");
+            if (label === "✦ Star") assert.equal(ui.settings.badgeIcon, "sparkle");
+        }
+        ui.click("← General");
     }
 });
 
@@ -1084,7 +1116,7 @@ test("preferences: full segment backgrounds invoke the active callback once and 
         const width = cells.reduce((n,cell) => n + cell.size.w, 0);
         assert.equal(width, shared ? ui.children(shared)[0].size.w : pair.size.w);
         const siblings = ui.children(pair.parent);
-        const trailing = shared ? siblings.slice(siblings.indexOf(pair) + 1).reduce((n, item) => n + item.size.w, 0) : 0;
+        const trailing = shared && pair.parent !== shared ? siblings.slice(siblings.indexOf(pair) + 1).reduce((n, item) => n + item.size.w, 0) : 0;
         let x = width - trailing - (ui.children(controls).length - side) * button.size.w + inset;
         for (const cell of cells) {
             const target = cell.kind === "layer" ? ui.children(cell).at(-1) : cell;
@@ -1151,7 +1183,7 @@ function sites(count) {
 }
 
 function sectionIndex(ui, title) {
-    const buttons = ui.buttons("Configure…").concat(ui.buttons("設定…"));
+    const buttons = ui.buttons("Configure…").concat(ui.buttons("Open…"), ui.buttons("設定…"));
     const index = buttons.findIndex(button => {
         let row = button.parent;
         while (row.size?.w !== "fill") row = row.parent;
@@ -1163,7 +1195,7 @@ function sectionIndex(ui, title) {
 }
 
 function openSection(ui, title) {
-    ui.click(ui.buttons("Configure…").length ? "Configure…" : "設定…", sectionIndex(ui, title));
+    ui.click(["Configure…", "Open…", "設定…"].find(name => ui.buttons(name).length), sectionIndex(ui, title));
 }
 
 function general(ui, title) {
@@ -1226,27 +1258,17 @@ function actionRow(ui, label) {
 }
 
 for (const zh of [false, true]) {
-    test(`preferences: find timestamp by old names and distinguish legacy searches (${zh})`, t => {
+    test(`preferences: removed conversions are not searchable as built-ins (${zh})`, t => {
         const name = zh ? "複製 RGB" : "Copy RGB";
         const ui = preferences(t, { language: zh ? "zh-Hant" : "en" });
-        const label = zh ? "時間戳轉本地時間" : "Timestamp to Local Time";
-        assert.equal(actionRow(ui, label), 3);
-        for (const term of ["複製本地時間", "Copy Local Time", "Unix", "timestamp"]) {
+        for (const term of ["複製本地時間", "Copy Local Time", "Unix", "timestamp", "時間戳"]) {
             ui.click(zh ? "搜尋動作…" : "Search Actions…");
             ui.submit(0, term);
-            assert.deepEqual(numbers(ui), [4]);
-            assert.ok(ui.texts().includes(label));
-            ui.help().hover(true);
-            assert.ok(ui.texts().some(s => /10.*13/.test(s) && /複製|copy/i.test(s)));
+            assert.deepEqual(numbers(ui), []);
             ui.click(zh ? "清除搜尋" : "Clear Search");
         }
-        ui.click(zh ? "關閉" : "Off", 3);
-        assert.equal(ui.settings.actionEnabled.unix_local, false);
-        assert.ok(!Object.hasOwn(ui.settings.actionEnabled, "hex_rgb"));
-        ui.click("↑", 2);
-        assert.equal(ui.settings.actionOrder[2], "unix_local");
         ui.click(zh ? "全部開啟" : "Enable All");
-        assert.equal(Object.keys(ui.settings.actionEnabled).length, 20);
+        assert.equal(Object.keys(ui.settings.actionEnabled).length, 19);
         assert.ok(Object.values(ui.settings.actionEnabled).every(Boolean));
         const shortcut = actionRow(ui, zh ? "macOS 捷徑" : "macOS Shortcuts");
         ui.help(shortcut).hover(true);
@@ -1260,7 +1282,7 @@ for (const zh of [false, true]) {
 }
 
 test("preferences: one-row scrolling reuses controls and tracks moves at each edge", t => {
-    const ui = preferences(t, { customSearches: sites(20) }, thirteenRows);
+    const ui = preferences(t, { customSearches: sites(21) }, thirteenRows);
     assert.ok(ui.texts().some(s => s.includes("1–13 / 40")));
     const firstSwitch = ui.buttons("Off")[0];
     ui.click("↓", 12);
@@ -1273,7 +1295,7 @@ test("preferences: one-row scrolling reuses controls and tracks moves at each ed
     scrollToEnd(ui);
     assert.ok(ui.texts().some(s => s.includes("28–40 / 40")));
     firstSwitch.press();
-    assert.equal(ui.settings.actionEnabled["custom:8"], false);
+    assert.equal(ui.settings.actionEnabled["custom:9"], false);
     assert.equal(ui.settings.actionEnabled.openlink, true);
     assert.equal(ui.created, 1);
 });
@@ -1329,7 +1351,7 @@ test("preferences: help on hover, click pins without toggling and recycled rows 
 });
 
 function gestureWindow(t, settings = {}) {
-    const ui = preferences(t, { customSearches: sites(20), ...settings }, thirteenRows);
+    const ui = preferences(t, { customSearches: sites(21), ...settings }, thirteenRows);
     const app = { pid: 10, bundleID: "net.tenshu.Hammerspoon-2" };
     ui.top = { pid: 10, title: "PopMenu Preferences", isFocused: true, isVisible: true };
     ui.front = app;
@@ -1447,7 +1469,7 @@ for (const [from, to] of [[30, 2], [2, 40]]) {
         ui.send(2, drop);
         ui.send(2, drop);
         assert.equal(ui.writes, 1);
-        assert.equal(ui.settings.actionOrder[to - 1], from === 30 ? "custom:10" : "openmail");
+        assert.equal(ui.settings.actionOrder[to - 1], from === 30 ? "custom:11" : "openmail");
         assert.deepEqual(ui.settings.pinnedActionIds, ["openmail"]);
         assert.ok(timer.stopped);
         assert.equal(ui.reads, 0);
@@ -1636,7 +1658,7 @@ test("preferences: custom searches keep fixed controls, clamp on deletion and re
 
 test("preferences: pin chooser omits pinned IDs, limits membership and marks disabled items", (t) => {
     const ui = preferences(t, { language: "zh-Hant", uiFontSize: 18, customSearches: sites(1), actionEnabled: { copy: false },
-        pinnedActionIds: ["copy", "paste", "openlink", "cut", "shortcuts"] });
+        pinnedActionIds: ["copy", "paste", "openlink", "cut", "shortcuts", "dictionary", "bob", "easydict", "word_count"] });
     ui.click("外觀與一般設定");
     openSection(ui, "選單與釘選");
     assert.ok(ui.texts().some(text => text.includes("複製") && text.includes("已停用")));
@@ -1645,12 +1667,12 @@ test("preferences: pin chooser omits pinned IDs, limits membership and marks dis
     choose(ui, "Site 1");
     assert.equal(ui.buttons("釘選").length, 0);
     assert.ok(ui.texts().some(text => text.includes("取消釘選")));
-    assert.equal(ui.buttons("取消釘選").length, 6);
+    assert.equal(ui.buttons("取消釘選").length, 10);
     assert.ok(ui.buttons("取消釘選")[0].size.w >= 96);
-    ui.click("↑", 4);
-    assert.equal(ui.settings.pinnedActionIds[4], "custom:1");
-    ui.click("取消釘選", 4);
-    assert.equal(ui.settings.pinnedActionIds.length, 5);
+    ui.click("↑", 8);
+    assert.equal(ui.settings.pinnedActionIds[8], "custom:1");
+    ui.click("取消釘選", 8);
+    assert.equal(ui.settings.pinnedActionIds.length, 9);
     assert.equal(ui.buttons("釘選").length, 1);
     assert.equal(ui.settings.actionEnabled.copy, false);
 });
@@ -1750,26 +1772,26 @@ test("context help: clipboard fallback appears on hover, leaving restores conver
 });
 
 test("menu and pins: fixed controls and pin count follow moves across a short page", t => {
-    const pins = ["copy", "paste", "openmail", "cut", "openlink", "shortcuts"];
+    const pins = ["copy", "paste", "openmail", "cut", "openlink", "shortcuts", "dictionary", "bob", "easydict", "word_count"];
     const ui = preferences(t, { uiDensity: "standard", pinnedActionIds: pins, actionOrder: ["copy", "paste"] }, smallScreen);
     general(ui, "Menu & Pins");
     const mode = ui.buttons("Compact")[0];
-    assert.ok(ui.texts().includes("Pinned Actions (6/6)"));
+    assert.ok(ui.texts().includes("Pinned Actions (10/10)"));
     assert.equal(ui.buttons("Pin").length, 0);
     assert.equal(ui.buttons("Unpin").length, 5);
     ui.click("↓", 4);
     assert.ok(ui.texts().includes("Open Link"));
-    assert.equal(ui.buttons("Unpin").length, 1);
+    assert.equal(ui.buttons("Unpin").length, 5);
     assert.equal(ui.buttons("Compact")[0], mode);
     mode.press();
     assert.equal(ui.settings.menuMode, "compact");
-    assert.deepEqual(ui.settings.pinnedActionIds, ["copy", "paste", "openmail", "cut", "shortcuts", "openlink"]);
+    assert.deepEqual(ui.settings.pinnedActionIds, ["copy", "paste", "openmail", "cut", "shortcuts", "openlink", ...pins.slice(6)]);
     assert.deepEqual(ui.settings.actionOrder.slice(0, 2), ["copy", "paste"]);
     ui.click("Unpin");
-    assert.ok(ui.texts().includes("Pinned Actions (5/6)"));
-    assert.equal(ui.buttons("Previous").length, 0);
+    assert.ok(ui.texts().includes("Pinned Actions (9/10)"));
+    assert.equal(ui.buttons("Previous").length, 1);
     ui.click("Pin"); choose(ui, "Open Link");
-    assert.ok(ui.texts().includes("Pinned Actions (6/6)"));
+    assert.ok(ui.texts().includes("Pinned Actions (10/10)"));
 });
 
 test("menu mode survives density changes and reopening without affecting pins", t => {
@@ -1830,8 +1852,8 @@ test("backup: export reset import restores shortcuts, search and pins with both 
     assert.deepEqual(ui.settings.customSearches, []);
     assert.deepEqual(ui.settings.pinnedActionIds, []);
     assert.equal(ui.settings.menuMode, "full");
-    assert.equal(ui.settings.actionOrder[3], "unix_local");
-    assert.equal(ui.settings.actionEnabled.unix_local, true);
+    assert.equal(ui.settings.actionOrder[3], "search");
+    assert.equal(ui.settings.actionEnabled.search, true);
     general(ui, "Backup & Updates");
     ui.click("Import");
     finish("/example/settings.json");
@@ -1869,14 +1891,14 @@ test("backup: same-size replacement renews definitions and invalidates pending e
     assert.deepEqual(ui.settings.pinnedActionIds, []);
     assert.deepEqual(ui.settings.autoBadgeExcludedApps, ["test.App"]);
     assert.equal(ui.settings.actionEnabled.copy, false);
-    assert.equal(ui.settings.actionOrder.length, 20);
+    assert.equal(ui.settings.actionOrder.length, 19);
 });
 
 test("backup: import preserves the pinned legacy search and its disabled state", async t => {
     const ui = preferences(t);
     const finish = mockFileDialog();
     const legacy = { ...sites(1)[0], name: "Copy Local Time" };
-    const fields = { customSearches: [legacy], pinnedActionIds: ["hex_rgb", legacy.id], actionOrder: [legacy.id, "hex_rgb"],
+    const fields = { customSearches: [legacy], pinnedActionIds: ["hex_rgb", "unix_local", legacy.id], actionOrder: [legacy.id, "hex_rgb", "unix_local"],
         actionEnabled: { [legacy.id]: false, hex_rgb: true, unix_local: false } };
     hs.osascript = { javascript: async () => ({ success: true, result: JSON.stringify(fields) }) };
     general(ui, "Backup & Updates");
@@ -1887,11 +1909,11 @@ test("backup: import preserves the pinned legacy search and its disabled state",
     assert.deepEqual(ui.settings.pinnedActionIds, [legacy.id]);
     assert.equal(ui.settings.actionEnabled[legacy.id], false);
     assert.equal(ui.settings.actionOrder[0], legacy.id);
-    assert.equal(ui.settings.actionOrder.at(-1), "unix_local");
-    assert.equal(ui.settings.actionEnabled.unix_local, false);
+    assert.ok(!ui.settings.actionOrder.includes("unix_local"));
+    assert.ok(!Object.hasOwn(ui.settings.actionEnabled, "unix_local"));
     assert.ok(!Object.hasOwn(ui.settings.actionEnabled, "hex_rgb"));
     ui.click("Actions & Order");
-    assert.ok(ui.texts().includes("Search: Copy Local Time"));
+    assert.ok(ui.texts().includes(legacy.name));
 });
 
 test("backup: late import cannot replace a newer edit after leaving the page", async (t) => {

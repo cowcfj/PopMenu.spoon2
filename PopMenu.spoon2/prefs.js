@@ -129,8 +129,8 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                     : rowItem(t("Pin Action…", "釘選動作…"), t("Pin", "釘選"), () => chooseAction(false)),
                 { divider: true },
                 withHelp({ heading: t(`Pinned Actions (${total})`, `已釘選動作（${total}）`) },
-                    "Up to 6 pins, ordered independently. Disabled pins keep their slots. Smart actions need a match.",
-                    "最多釘選六項，排序獨立。停用仍佔名額，智慧動作只在選字符合時顯示。"),
+                    `Up to ${initial.maxPins} pins, ordered independently. Disabled pins keep their slots. Smart actions need a match.`,
+                    `最多釘選 ${initial.maxPins} 項，排序獨立。停用仍佔名額，智慧動作只在選字符合時顯示。`),
             ];
         }
         if (section === "shortcuts") return shortcutHeader(settings, rowCount);
@@ -221,7 +221,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     function settingsRows(settings) {
         if (!section) {
             return Object.entries(sections).map(([key, [en, zh, symbol]]) => ({
-                ...rowItem(t(en, zh), t("Configure…", "設定…"), () => openSection(key)), symbol,
+                ...rowItem(t(en, zh), t(cellWidth < preferredWidth ? "Open…" : "Configure…", "設定…"), () => openSection(key)), symbol,
             }));
         }
         if (section === "pins") return pinRows(settings);
@@ -468,7 +468,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const ordered = settings.actionOrder.map((id) => definitions.get(id)).filter(Boolean);
         const search = query.toLowerCase();
         return ordered.flatMap((item, index) => {
-            if (search && ![item.id, item.label, item.labelZh, item.desc, item.descZh, ...(item.aliases || [])]
+            if (search && ![item.id, item.label, item.labelZh, item.desc, item.descZh]
                 .some((text) => typeof text === "string" && text.toLowerCase().includes(search))) return [];
             const enabled = settings.actionEnabled[item.id] !== false;
             const move = delta => moveTo(item.id, index, index + delta);
@@ -618,11 +618,13 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     let blank;
     try { blank = tile.imageFromCanvas(); } finally { tile.destroy(); }
     const arrowFont = HSFont.system(Math.max(16, size), "semibold");
-    const switchWidth = size * 2 + 36;
-    const optionWidth = Math.max(96, size * 6 + 12);
-    const narrow = layout.frame.w < 3 * optionWidth + 360;
-    const choiceWidth = narrow ? Math.min(100, optionWidth) : optionWidth;
-    const arrowSpace = 80 + 14;
+    // Reused rows have one fixed grid. The first two cells are also the action
+    // switches; only the final cell needs separate targets for the two arrows.
+    const preferredWidth = Math.max(96, size * 6 + 12);
+    const narrow = layout.frame.w < 3 * preferredWidth + 360;
+    const cellWidth = narrow ? 96 : preferredWidth;
+    const arrowGap = 16;
+    const arrowWidth = (cellWidth - arrowGap) / 2;
     function helpButton(height, width, fallbackPress) {
         const title = hs.ui.string("");
         const info = HSImage.fromSymbol("info.circle");
@@ -661,7 +663,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const height = Math.min(28, rowHeight);
         const icon = HSImage.fromSymbol("circle");
         let lastIcon, switches, options, arrows, triple, help, outputHelp;
-        let threeWay = false, hasArrows = false, pinAction, pinButton;
+        let threeWay = false, hasArrows = false;
         window.hstack(() => {
             window.text(grip).font(HSFont.system(20)).opacity(0.72).frame({ w: 32, h: height });
             window.text(number).font(controlFont).opacity(0.72).frame({ w: 32 });
@@ -674,54 +676,40 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             } else window.text(name).font(labelFont);
             help = helpButton(height);
             window.spacer();
-            // Three-way choices never share a row with arrows. Overlay their columns
-            // rather than reserving both widths, even when the controls are hidden.
-            const hasTriple = index === 2 || index === 3;
-            const width = Math.max(hasTriple ? 3 * choiceWidth : 0, 2 * optionWidth, 2 * switchWidth + arrowSpace);
-            const bounds = { w: width, h: height };
+            const bounds = { w: 3 * cellWidth, h: height };
             const right = draw => window.hstack(() => {
-                window.spacer();
+                window.rectangle().fill("clear").frame({ w: cellWidth, h: height });
                 draw();
             }).spacing(0).frame(bounds);
             window.zstack(() => {
-                if (hasTriple) right(() => { triple = segmentedControl(choiceWidth, height, controlFont, true, 3); });
                 if (outputTitle) right(() => {
-                    window.text(outputTitle).font(controlFont).frame({ w: 2 * optionWidth - switchWidth });
-                    window.rectangle().fill("clear").frame({ w: switchWidth, h: height });
+                    window.text(outputTitle).font(controlFont).frame({ w: 2 * cellWidth - arrowWidth });
+                    window.rectangle().fill("clear").frame({ w: arrowWidth, h: height });
                 });
-                right(() => { options = segmentedControl(optionWidth, height, controlFont, true); });
+                window.hstack(() => {
+                    switches = segmentedControl(cellWidth, height, controlFont, true);
+                    window.rectangle().fill("clear").frame({ w: arrowGap, h: height });
+                    arrows = segmentedControl(arrowWidth, height, arrowFont, true);
+                }).spacing(0).frame(bounds);
                 right(() => {
-                    window.zstack(() => {
-                        window.text(detail).font(controlFont).frame({ w: optionWidth });
-                        pinButton = button(optionWidth, height);
-                    }).frame({ w: optionWidth, h: height });
-                    window.rectangle().fill("clear").frame({ w: arrowSpace, h: height });
+                    window.text(detail).font(controlFont).frame({ w: cellWidth });
+                    window.rectangle().fill("clear").frame({ w: cellWidth, h: height });
                 });
-                right(() => {
-                    switches = segmentedControl(switchWidth, height, controlFont, true);
-                    window.rectangle().fill("clear").frame({ w: 14, h: height });
-                    arrows = segmentedControl(40, height, arrowFont, true);
-                });
-                // Distances from the right edge. Split the pointer layer at every
-                // possible boundary so only the currently visible group responds.
-                const edges = [0, 40, 80, arrowSpace, arrowSpace + switchWidth, arrowSpace + 2 * switchWidth,
-                    optionWidth, 2 * optionWidth, arrowSpace + optionWidth, width];
-                if (hasTriple) edges.push(choiceWidth, 2 * choiceWidth, 3 * choiceWidth);
-                const stops = [...new Set(edges)].sort((a, b) => b - a);
-                hitStrip(height, stops.slice(1).map((x, i) => {
-                    const press = () => {
-                        if (threeWay) return triple.press[2 - Math.floor(x / choiceWidth)]?.();
-                        if (tab === "actions" || hasArrows) {
-                            if (x < 80) return arrows.press[x < 40 ? 1 : 0]();
-                            if (x < arrowSpace) return;
-                            if (tab === "actions") return switches.press[1 - Math.floor((x - arrowSpace) / switchWidth)]?.();
-                            if (x < arrowSpace + optionWidth) return pinAction?.();
-                            return;
-                        }
-                        options.press[1 - Math.floor(x / optionWidth)]?.();
-                    };
-                    return [stops[i] - x, press, outputTitle && x === 0 && ((w, cb) => { outputHelp = helpButton(height, w, cb); })];
-                }));
+                right(() => { options = segmentedControl(cellWidth, height, controlFont, true); });
+                if (index === 2 || index === 3) triple = segmentedControl(cellWidth, height, controlFont, true, 3);
+                const select = i => {
+                    if (threeWay) return triple.press[i]();
+                    if (hasArrows) return switches.press[i]?.();
+                    options.press[i - 1]?.();
+                };
+                hitStrip(height, [
+                    [cellWidth, () => select(0)],
+                    [cellWidth, () => select(1)],
+                    [arrowGap, () => select(2)],
+                    [arrowWidth, () => hasArrows ? arrows.press[0]() : select(2)],
+                    [arrowWidth, () => hasArrows ? arrows.press[1]() : select(2),
+                        outputTitle && ((w, cb) => { outputHelp = helpButton(height, w, cb); })],
+                ]);
             }).frame(bounds);
         }).spacing(narrow || size === 12 ? 4 : 7).frame({ w: "fill", h: rowHeight });
         rows.push((item) => {
@@ -750,15 +738,13 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             const list = item?.options;
             threeWay = list?.length === 3;
             triple?.(...(threeWay ? list.map(choice) : []));
-            hasArrows = !!(item?.before || item?.after || (item?.onBefore && item?.onAfter));
-            pinAction = hasArrows && item?.onValue;
-            pinButton(pinAction ? item.value : "", pinAction);
+            hasArrows = action || !!(item?.onBefore || item?.onAfter);
             if (list?.length === 2) options(...list.map(choice));
             else options([], !hasArrows && item?.onValue ? [item.value, item.onValue] : []);
             if (action) {
                 switches([t("On", "開啟"), () => item.setEnabled(true), item.enabled ? accent : neutral],
                     [t("Off", "關閉"), () => item.setEnabled(false), item.enabled ? neutral : accent]);
-            } else switches();
+            } else switches([], hasArrows && item?.onValue ? [item.value, item.onValue] : []);
             arrows([item?.before, item?.onBefore], [item?.after, item?.onAfter]);
         });
     }

@@ -32,11 +32,6 @@ const ACTION_DEFS = [
     { id: "openlink", icon: () => makeSymbolIcon("link"), label: "Open Link", desc: "Auto-shows when a URL is selected and opens it in browser", labelZh: "開啟連結", descZh: "選到網址時自動顯示並以瀏覽器開啟", group: "smart", smart: true, shortcut: "O", defaultEnabled: true },
     { id: "openmail", icon: () => makeSymbolIcon("envelope"), label: "Send Email", desc: "Auto-shows when an email address is selected", labelZh: "寄送郵件", descZh: "選到 Email 時自動顯示並開啟郵件", group: "smart", smart: true, defaultEnabled: true },
     { id: "revealfile", icon: () => makeSymbolIcon("folder"), label: "Reveal in Finder", desc: "Auto-shows when a local file or folder path is selected", labelZh: "在 Finder 中顯示", descZh: "選到本機檔案或資料夾路徑時自動顯示", group: "smart", smart: true, shortcut: "F", defaultEnabled: true },
-    { id: "unix_local", icon: () => makeSymbolIcon("clock"), label: "Timestamp to Local Time", labelZh: "時間戳轉本地時間",
-        desc: "Unix timestamp: 10 digits for seconds, 13 for milliseconds. Click to copy the local time.",
-        descZh: "Unix 時間戳：10 位秒數或 13 位毫秒數。點選才複製本地時間。",
-        aliases: ["Copy Local Time", "複製本地時間"], group: "smart", smart: true, defaultEnabled: true },
-
     // Core Search & Clipboard
     { id: "search", icon: () => makeSymbolIcon("magnifyingglass"), label: "Google Search", desc: "Search selected text on Google", labelZh: "Google 搜尋", descZh: "使用 Google 搜尋選取文字", group: "core", shortcut: "S", defaultEnabled: true },
     { id: "copy", icon: () => makeSymbolIcon("doc.on.doc"), label: "Copy", desc: "Copy selected content to clipboard", labelZh: "複製", descZh: "複製選取內容到剪貼簿", group: "core", shortcut: "C", defaultEnabled: true },
@@ -65,10 +60,9 @@ ACTION_DEFS.forEach((d) => {
     ACTION_DEF_MAP[d.id] = d;
 });
 
-// These names were valid custom searches before the conversions were added.
-const LEGACY_SEARCH_NAMES = new Set(["Copy RGB", "複製 RGB", ...ACTION_DEF_MAP.unix_local.aliases,
-    ACTION_DEF_MAP.unix_local.label, ACTION_DEF_MAP.unix_local.labelZh].map(name => name.toLowerCase()));
-const MAX_PINS = 6;
+// Keep handling older custom searches that share the retired RGB name.
+const LEGACY_SEARCH_NAMES = new Set(["copy rgb", "複製 rgb"]);
+const MAX_PINS = 10;
 const PREFERENCES_LABEL = ["Preferences…", "偏好設定…"];
 const ENABLE_ALL_LABEL = ["Enable All Actions", "開啟全部動作"];
 
@@ -269,11 +263,6 @@ function mergeSettings(saved) {
     const nextEnabled = { ...defaults.actionEnabled };
     for (const { id } of merged.customSearches) nextEnabled[id] = true;
     if (saved.actionEnabled && typeof saved.actionEnabled === "object") {
-        // Preserve an explicit all-off choice from before timestamps were available.
-        if (typeof saved.actionEnabled.unix_local !== "boolean" &&
-            ACTION_DEFS.every(({ id }) => id === "unix_local" || saved.actionEnabled[id] === false)) {
-            nextEnabled.unix_local = false;
-        }
         Object.keys(nextEnabled).forEach((id) => {
             if (typeof saved.actionEnabled[id] === "boolean") {
                 nextEnabled[id] = saved.actionEnabled[id];
@@ -289,8 +278,6 @@ function mergeSettings(saved) {
     const savedOrder = Array.isArray(saved.actionOrder)
         ? saved.actionOrder.filter((id) => remaining.delete(id))
         : [];
-    // Keep existing layouts intact; only fresh or entirely invalid orders use the new fourth slot.
-    if (savedOrder.length && remaining.delete("unix_local")) remaining.add("unix_local");
     merged.actionOrder = [...savedOrder, ...remaining];
 
     merged.autoBadgeExcludedApps = normalizeAutoBadgeExcludedApps(
@@ -648,24 +635,6 @@ function replaceSelection(newText, targetApp) {
 // ---------------------------------------------------------------------------
 // Text Detection & Parsers (URL, Email, File Path, Word Count, HTML->MD)
 // ---------------------------------------------------------------------------
-
-function unixToLocalTime(text) {
-    if (typeof text !== "string" || text.length > 64) return null;
-    const value = text.trim();
-    if (!/^[1-9]\d{9}(?:\d{3})?$/.test(value)) return null;
-    const milliseconds = value.length === 13;
-    const epoch = Number(value) * (milliseconds ? 1 : 1000);
-    if (epoch >= 4102444800000) return null; // 2100-01-01 UTC, exclusive
-    const date = new Date(epoch);
-    const pad = n => String(n).padStart(2, "0");
-    const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-    const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(":");
-    const fraction = milliseconds ? `.${value.slice(-3)}` : "";
-    const offset = -date.getTimezoneOffset();
-    const minutes = Math.abs(offset);
-    const zone = `${offset < 0 ? "-" : "+"}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
-    return `${day} ${time}${fraction} ${zone}`;
-}
 
 function detectURL(text) {
     const trimmed = text.trim();
@@ -1375,18 +1344,6 @@ function buildSingleActionMenuItem(id, ctx) {
     const { text, session, targetApp, detectedURL, detectedEmail, detectedPath } = ctx;
 
     switch (id) {
-        case "unix_local": {
-            const result = unixToLocalTime(text);
-            if (!result) return null;
-            return {
-                title: actionLabel(ACTION_DEF_MAP[id]) + t(": ", "：") + result,
-                icon: actionIcon(id),
-                fn: () => {
-                    if (!copyResult(result)) showToast(t("Copy failed", "複製失敗"));
-                },
-            };
-        }
-
         case "openlink":
             if (!detectedURL) return null;
             return {
@@ -3089,5 +3046,5 @@ const spoon = {
 
 module.exports = spoon;
 if (typeof process !== "undefined" && process.env.NODE_TEST_CONTEXT) {
-    module.exports.__test = { createPreferencesController, buildSearchURL, unixToLocalTime };
+    module.exports.__test = { createPreferencesController, buildSearchURL };
 }
