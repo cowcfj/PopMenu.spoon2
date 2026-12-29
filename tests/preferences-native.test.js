@@ -543,6 +543,23 @@ function mockFileDialog() {
     return (result) => finish(result);
 }
 
+function mockTasks() {
+    const pending = [];
+    hs.task = { create(path, args, callback, input, stream) {
+        pending.push({ callback, stream });
+        return { start() {} };
+    } };
+    return {
+        resolve(index, stdout = "", exitCode = 0, stderr = "") {
+            const task = pending[index];
+            assert.ok(task, `Missing pending task ${index}`);
+            if (stdout) task.stream("stdout", stdout);
+            if (stderr) task.stream("stderr", stderr);
+            task.callback(exitCode);
+        },
+    };
+}
+
 test("preferences: cancellation and invalid JSON preserve settings, valid import keeps the General page", async (t) => {
     const saved = { language: "en", uiFontSize: 16 };
     const ui = preferences(t, saved);
@@ -636,7 +653,7 @@ test("shortcuts: a late scan never rewrites names after a new scan or hiding", a
     const stale = mockFileDialog();
     ui.click("Scan");
     const current = mockFileDialog();
-    ui.click("Scan");
+    ui.click("Rescan");
     current("c\x1fOther\x1ea\x1fNew");
     await finishCommand();
     stale("a\x1fStale");
@@ -646,7 +663,7 @@ test("shortcuts: a late scan never rewrites names after a new scan or hiding", a
     assert.ok(ui.texts().indexOf("New") < ui.texts().indexOf("Other"));
     ui.click("Copy");
     choose(ui, "Off");
-    ui.click("Scan");
+    ui.click("Rescan");
     ui.window.hide();
     current("a\x1fHidden");
     await finishCommand();
@@ -680,6 +697,50 @@ test("shortcuts: existing modes work before scanning; canceled and retired choic
     assert.ok(ui.texts().some(s => s.includes("Automation")));
     assert.ok(!ui.texts().some(s => s.includes("Not found")));
     assert.equal(ui.buttons("Ignore").length, 1);
+});
+
+test("shortcuts: fixed scan header keeps result rows pageable and chooser explains output modes", async (t) => {
+    const enabledShortcuts = Array.from({ length: 12 }, (_, i) => ({ id: `s${i}`, name: `Item ${i}` }));
+    const ui = preferences(t, { enabledShortcuts }, smallScreen);
+    general(ui, "macOS Shortcuts");
+    assert.equal(ui.buttons("Scan").length, 1);
+    assert.ok(ui.texts().includes("Shortcuts (12)"));
+    assert.ok(ui.texts().some(text => text.includes("Output result mode")));
+    assert.ok(ui.buttons("Next").length > 0);
+    const tasks = mockTasks();
+    ui.click("Scan");
+    assert.ok(ui.texts().some(text => text.includes("Scanning")));
+    assert.equal(ui.buttons("Rescan").length, 1);
+    ui.click("Rescan");
+    tasks.resolve(0, "s0\x1fStale\x1ec\x1fOther");
+    await finishCommand();
+    assert.ok(ui.texts().some(text => text.includes("Scanning")));
+    tasks.resolve(1, "c\x1fOther\x1es0\x1fRenamed");
+    await finishCommand();
+    assert.ok(ui.texts().some(text => text.includes("Found 2 input shortcut")));
+    assert.ok(ui.texts().includes("Shortcuts (13)"));
+    assert.ok(ui.texts().includes("Renamed"));
+    ui.click("Copy");
+    assert.ok(ui.chooser.choices.every(choice => choice.subText));
+});
+
+test("shortcuts: failed scan keeps the last success without inventing missing entries", async (t) => {
+    const ui = preferences(t, { enabledShortcuts: [{ id: "a", name: "Old", output: "preview" }, { id: "b", name: "Lost" }] });
+    general(ui, "macOS Shortcuts");
+    const tasks = mockTasks();
+    ui.click("Scan");
+    tasks.resolve(0, "a\x1fNew");
+    await finishCommand();
+    assert.ok(ui.texts().includes("New"));
+    assert.ok(ui.texts().includes("Lost · Not found"));
+    ui.click("Rescan");
+    tasks.resolve(1, "", 1, "permission denied");
+    await finishCommand();
+    assert.ok(ui.texts().some(text => text.includes("Last result")));
+    assert.ok(ui.texts().some(text => text.includes("Shortcuts Events")));
+    assert.ok(!ui.texts().some(text => text.includes("Not found")));
+    assert.ok(ui.texts().includes("New"));
+    assert.ok(ui.texts().includes("Lost"));
 });
 
 test("backup: invalid shortcut output rejects the whole import", async (t) => {

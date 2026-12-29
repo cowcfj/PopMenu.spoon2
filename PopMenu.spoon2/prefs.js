@@ -59,8 +59,10 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const labelFont = HSFont.system(size);
     const controlFont = HSFont.system(Math.max(12, size - 1), "medium");
     let tabs, toolbar, previous, next, enableAll, reset;
-    let { tab = "actions", section = "", pageIndex = 0, query = "", shortcuts = null } = navigation;
+    let { tab = "actions", section = "", pageIndex = 0, query = "", shortcuts = null, shortcutState = null } = navigation;
     let generation = 0;
+    let shortcutLastSuccess = shortcuts;
+    let shortcutScan = shortcutState || { phase: shortcutLastSuccess ? "success" : "never", error: "" };
     function clearHelp() {
         hovered = pinnedHelp = "";
         showHint();
@@ -126,6 +128,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                     "最多釘選六項，排序獨立。停用仍佔名額，智慧動作只在選字符合時顯示。"),
             ];
         }
+        if (section === "shortcuts") return shortcutHeader(settings);
         if (section === "exclusions") return exclusionHeader(settings.autoBadgeExcludedApps.length);
         if (section !== "customSearches") return [];
         const count = settings.customSearches.length;
@@ -155,34 +158,78 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         });
     }
 
+    function shortcutItems(settings) {
+        const enabled = new Map(settings.enabledShortcuts.map(item => [item.id, item.output || "copy"]));
+        const found = new Set((shortcutLastSuccess || []).map(item => item.id));
+        const items = settings.enabledShortcuts.concat((shortcutLastSuccess || []).filter(item => !enabled.has(item.id)));
+        const markMissing = shortcutScan.phase === "success";
+        return items.map(item => ({
+            ...item,
+            missing: markMissing && !found.has(item.id),
+        }));
+    }
+
+    function cancelShortcutScan() {
+        if (shortcutScan.phase !== "scanning") return;
+        shortcutScan = shortcutScan.previous || { phase: "never", error: "" };
+    }
+
+    function shortcutHeader(settings) {
+        const items = shortcutItems(settings);
+        const configured = settings.enabledShortcuts.length;
+        const state = shortcutScan.phase;
+        const status = state === "scanning"
+            ? t(`Scanning… · ${configured} configured`, `掃描中… · 已設定 ${configured} 個`)
+            : state === "success"
+                ? t(`Found ${shortcutLastSuccess.length} input shortcut(s) · ${configured} enabled`, `找到 ${shortcutLastSuccess.length} 個支援輸入的捷徑 · 已啟用 ${configured} 個`)
+                : state === "failed"
+                    ? t(`Last result: ${shortcutScan.error}`, `上次結果：${shortcutScan.error}`)
+                    : t(`Not scanned · ${configured} configured`, `尚未掃描 · 已設定 ${configured} 個`);
+        const scanLabel = state === "never" ? t("Scan", "掃描") : t("Rescan", "重新掃描");
+        return [
+            rowItem(t("Scan input shortcuts", "掃描可接收輸入的捷徑"), scanLabel, () => runCommand("scanShortcuts")),
+            { label: status },
+            { divider: true },
+            withHelp({ heading: t(`Shortcuts (${items.length})`, `捷徑（${items.length}）`), value: t("Output result mode", "輸出結果方式") },
+                "Choose how each shortcut result is handled. Copy is guarded against clipboard changes and falls back to preview.",
+                "選擇每個捷徑結果的處理方式。「複製」會防護剪貼簿變動，無法確認時改用預覽。"),
+        ];
+    }
+
     function shortcutRows(settings) {
         const labels = { off: t("Off", "關閉"), copy: t("Copy", "複製"), preview: t("Preview", "預覽"), ignore: t("Ignore", "忽略") };
+        const descriptions = {
+            off: t("Remove this shortcut from PopMenu.", "從 PopMenu 移除此捷徑。"),
+            copy: t("Try to copy the result; clipboard changes, failed writes or a new selection fall back to preview.", "嘗試複製結果；剪貼簿變動、寫入失敗或正在讀取新選字時改用預覽。"),
+            preview: t("Show a preview and let you decide whether to copy.", "顯示預覽，由你決定是否複製。"),
+            ignore: t("Run the shortcut without using its result.", "執行捷徑但不取用結果。"),
+        };
         const enabled = new Map(settings.enabledShortcuts.map(item => [item.id, item.output || "copy"]));
-        const found = new Set((shortcuts || []).map(item => item.id));
-        const items = settings.enabledShortcuts.concat((shortcuts || []).filter(item => !enabled.has(item.id)));
-        return [
-            rowItem(t("Scan Shortcuts", "掃描捷徑"), t("Scan", "掃描"), () => runCommand("scanShortcuts")),
-            ...items.map(({ id, name }) => {
-                const mode = enabled.get(id) || "off";
-                const missing = shortcuts && !found.has(id) ? t(" · Not found", " · 未找到") : "";
-                return rowItem(name + missing, labels[mode], () => {
-                    const request = ++generation;
-                    const options = Object.entries(labels).map(([value, label]) => ({
-                        mode: value, text: (value === mode ? "✓ " : "") + label,
-                    }));
-                    const chooser = hs.chooser.create().setChoices(options);
-                    chooser.placeholder = t(`Output: ${name}`, `輸出：${name}`);
-                    chooser.onSelect = choice => {
-                        if (request !== generation || settings !== controller.getPreferencesSnapshot().settings) return;
-                        invalidate();
-                        if (!choice || choice.mode === mode) return;
-                        controller.setShortcutMode(id, name, choice.mode);
-                        refresh();
-                    };
-                    chooser.show();
-                });
-            }),
-        ];
+        const items = shortcutItems(settings).map(({ id, name, missing }) => {
+            const mode = enabled.get(id) || "off";
+            const suffix = missing ? t(" · Not found", " · 未找到") : "";
+            return rowItem(name + suffix, labels[mode], () => {
+                const request = ++generation;
+                cancelShortcutScan();
+                const options = Object.entries(labels).map(([value, label]) => ({
+                    mode: value,
+                    text: (value === mode ? "✓ " : "") + label,
+                    subText: descriptions[value],
+                }));
+                const chooser = hs.chooser.create().setChoices(options);
+                chooser.searchSubText = true;
+                chooser.placeholder = t(`Output result mode: ${name}`, `輸出結果方式：${name}`);
+                chooser.onSelect = choice => {
+                    if (request !== generation || settings !== controller.getPreferencesSnapshot().settings) return;
+                    invalidate();
+                    if (!choice || choice.mode === mode) return;
+                    controller.setShortcutMode(id, name, choice.mode);
+                    refresh();
+                };
+                chooser.show();
+            });
+        });
+        return items.length ? items : [{ label: t("No shortcuts available yet", "尚無可管理的捷徑") }];
     }
 
     function settingsRows(settings) {
@@ -261,6 +308,13 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     async function runCommand(name) {
         const request = ++generation;
         const { settings } = controller.getPreferencesSnapshot();
+        if (name === "scanShortcuts") {
+            const previous = shortcutScan.phase === "scanning"
+                ? shortcutScan.previous
+                : { phase: shortcutScan.phase, error: shortcutScan.error };
+            shortcutScan = { phase: "scanning", previous };
+            refresh();
+        }
         try {
             const result = name === "importSettings"
                 ? await commands.importSettings(() => request === generation)
@@ -271,18 +325,28 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 if (settings !== controller.getPreferencesSnapshot().settings) return;
                 if (result?.ok) {
                     shortcuts = result.shortcuts;
+                    shortcutLastSuccess = result.shortcuts;
+                    shortcutScan = { phase: "success", error: "" };
                     controller.syncShortcutNames(shortcuts);
                     message = t(`Found ${shortcuts.length} input shortcut(s)`, `找到 ${shortcuts.length} 個支援輸入的捷徑`);
+                } else {
+                    shortcutScan = { phase: "failed", previous: shortcutScan.previous, error: result?.error || t("Scan failed", "掃描失敗") };
+                    message = shortcutScan.error;
                 }
             } else if (name === "importSettings" && result?.ok) resetNavigation();
             if (result?.canceled) message = t("Canceled", "已取消");
             refresh(result?.error || message);
         } catch (error) {
-            if (request === generation) setStatus(String(error));
+            if (request !== generation) return;
+            if (name === "scanShortcuts") {
+                shortcutScan = { phase: "failed", previous: shortcutScan.previous, error: String(error) };
+                refresh(shortcutScan.error);
+            } else setStatus(String(error));
         }
     }
 
     function openSection(next) {
+        cancelShortcutScan();
         invalidate();
         section = next;
         pageIndex = 0;
@@ -451,6 +515,8 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         query = "";
         actionOffset = 0;
         shortcuts = null;
+        shortcutLastSuccess = null;
+        shortcutScan = { phase: "never", error: "" };
     }
 
     function openTab(name) {
@@ -868,7 +934,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         resetGeometry();
         clearHelp();
         if (commands.relayout && (actionCount !== actionDefs.length || size !== settings.uiFontSize || density !== settings.uiDensity)) {
-            if (commands.relayout({ tab, section, pageIndex, query, actionOffset, shortcuts, message: message ?? notice }) !== false) return;
+            const savedShortcutState = shortcutScan.phase === "scanning"
+                ? shortcutScan.previous || { phase: "never", error: "" }
+                : { phase: shortcutScan.phase, error: shortcutScan.error };
+            if (commands.relayout({ tab, section, pageIndex, query, actionOffset,
+                shortcuts: shortcutLastSuccess, shortcutState: savedShortcutState, message: message ?? notice }) !== false) return;
         }
         actionCount = actionDefs.length;
         definitions = new Map(actionDefs.map(item => [item.id, item]));
