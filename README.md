@@ -15,7 +15,7 @@ A PopClip-style text selection floating menu plugin (`.spoon2`) for **Hammerspoo
 - **Menu Bar Quick Toggles**: Enable or disable individual actions directly from the menu bar submenu without opening Preferences, or hide the menu bar icon entirely.
 - **Smart Selection Detection**: Reads macOS Accessibility `AXSelectedText` first, and falls back to a brief clipboard polling loop for apps without AX support (every 25 ms, up to 250 ms, restoring the previous clipboard afterward).
 - **Context-Aware Smart Actions**: Automatically shows **Open Link** for URLs, **Send Email** for email addresses, and **Reveal in Finder** for local paths.
-- **macOS Shortcuts Support**: Auto-scans system Shortcuts that accept input; selected shortcuts appear inside a dedicated **macOS Shortcuts** submenu.
+- **macOS Shortcuts Support**: Scan for shortcuts that accept input, then choose an output mode to add them to the **macOS Shortcuts** submenu.
 
 ## Custom Searches and Pinned Actions
 
@@ -92,15 +92,14 @@ An older custom search with the same name keeps its settings and appears with a 
 | Chinese Converter | Convert between Simplified and Traditional Chinese (replace selection or copy; Auto / `OpenCC` / macOS native ICU selectable in Preferences) | — | On |
 | Change Case | UPPERCASE / lowercase / Capitalize Words | — | On |
 | Word Count | Display CJK characters, words, character count, and line count (and copy the summary) | — | On |
-| macOS Shortcuts | Auto-scan system Shortcuts accepting input (grouped in a submenu once enabled) | — | On (select shortcuts manually) |
+| macOS Shortcuts | Run enabled shortcuts from a submenu | — | On (choose an output mode for each shortcut) |
 
 ## macOS Shortcuts Support
 
 PopMenu can pass your selected text directly into macOS **Shortcuts**:
 
-- **Auto-Scan**: Uses `Shortcuts Events` to scan all Shortcuts configured to **Accepts Input**.
-- **Separate scanning from results**: The Shortcuts page keeps a fixed scan/status header and a pageable result list. Use **Scan** or **Rescan**; a failed scan keeps the last successful list and shows the permission error without marking every item missing. If no scan has succeeded, only already-enabled shortcuts are listed.
-- **Choose an output per shortcut**: Open **Appearance & General → macOS Shortcuts**. Click the current mode next to a shortcut; the fixed **Output result mode** header explains the choices. **Copy** (the default for older settings) copies nonblank text with its original spacing and falls back to preview when clipboard safety cannot be confirmed. **Preview** lets you decide whether to copy. **Ignore** runs the shortcut but discards its output. **Off** removes it from the submenu.
+- **Scan for shortcuts**: Click **Scan** or **Rescan** to find shortcuts that accept input via `Shortcuts Events`. The scan controls stay visible as you page through results. A failed scan keeps the last successful list without marking items missing. If no scan has succeeded, only enabled shortcuts appear.
+- **Choose an output per shortcut**: Open **Appearance & General → macOS Shortcuts**. Click the current mode next to a shortcut; the fixed **Output result mode** header explains the choices. **Copy** (the default for older settings) copies nonblank text with its original spacing and falls back to preview when clipboard safety cannot be confirmed. **Preview** shows up to 240 characters or six lines. **Copy Full Text** copies the entire result. **Ignore** runs the shortcut but discards its output. **Off** removes it from the submenu.
 - **Keep your latest copy**: If PopMenu is reading a new selection via the clipboard, the clipboard has changed since the shortcut started, or its state cannot be verified, PopMenu previews the result instead of overwriting the clipboard. Starting another shortcut or disabling the macOS Shortcuts action discards pending results. Closing the preview discards the result. This does not cancel a running shortcut or prevent the shortcut itself from changing the clipboard.
 - **Name changes and backups**: You can edit enabled shortcuts without scanning again. Only a successful scan updates names by UUID and marks missing shortcuts as **Not found**; a later failure keeps the last successful names and modes. Settings backups include modes, not scan results. Only run shortcuts you trust with the selected text.
 - **Permission**: On first scan or run, allow Hammerspoon 2 to control **Shortcuts Events** in **System Settings → Privacy & Security → Automation**.

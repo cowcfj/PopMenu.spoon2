@@ -57,7 +57,7 @@ const ACTION_DEFS = [
     { id: "zh_convert", icon: () => makeSymbolIcon("arrow.left.arrow.right"), label: "Chinese Converter", desc: "Convert Simplified / Traditional Chinese (replace or copy)", labelZh: "簡繁轉換器", descZh: "簡體／繁體互轉（替換選字或複製）", group: "text", defaultEnabled: true },
     { id: "case_convert", icon: () => makeSymbolIcon("textformat"), label: "Change Case", desc: "UPPERCASE / lowercase / Capitalize Words", labelZh: "大小寫轉換", descZh: "大寫 / 小寫 / 首字母大寫", group: "text", defaultEnabled: true },
     { id: "word_count", icon: () => makeSymbolIcon("number"), label: "Word Count", desc: "Show CJK characters, words, and character counts", labelZh: "字數統計", descZh: "即時顯示中文字數、英文詞數與字元數", group: "text", defaultEnabled: true },
-    { id: "shortcuts", icon: () => makeSymbolIcon("square.stack.3d.up"), label: "macOS Shortcuts", desc: "Auto-scan Shortcuts accepting input (shown in a submenu)", labelZh: "macOS 捷徑", descZh: "自動掃描支援輸入的系統捷徑（啟用後收進子選單）", group: "text", defaultEnabled: true },
+    { id: "shortcuts", icon: () => makeSymbolIcon("square.stack.3d.up"), label: "macOS Shortcuts", desc: "Scan for shortcuts and choose each output mode in Appearance & General → macOS Shortcuts.", labelZh: "macOS 捷徑", descZh: "到「外觀與一般設定 → macOS 捷徑」掃描並設定各捷徑的輸出方式。", group: "text", defaultEnabled: true },
 ];
 
 const ACTION_DEF_MAP = {};
@@ -2490,7 +2490,7 @@ function preferencesScreen(frame) {
         const screen = hs.screen.all().find(({ frame: f }) => x >= f.x && x < f.x + f.w && y >= f.y && y < f.y + f.h);
         if (screen) return screen.frame;
     }
-    return (hs.screen.main() || hs.screen.primary())?.frame;
+    return (hs.screen.main() || hs.screen.primary())?.frame || { x: 0, y: 0, w: 1440, h: 900 };
 }
 
 // Fonts and stack dimensions are fixed at build time. Keep the old window until
@@ -2508,6 +2508,7 @@ function buildPreferencesWindow(layout, navigation) {
                 3.5
             ),
             hasEventWatcher: () => !!state.eventTap,
+            screenForFrame: preferencesScreen,
             scanShortcuts: scanInputShortcuts,
             exportSettings: exportSettingsToFile,
             importSettings: importSettingsFromFile,

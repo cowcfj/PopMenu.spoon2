@@ -633,6 +633,16 @@ test("shortcut: a later copy (even identical) or missing count falls back to exp
     assert.equal(env.board.readString(), "another");
 });
 
+test("shortcut: preview still opens when no display can be identified", async t => {
+    const env = shortcutEnv(t, "preview");
+    const call = env.run();
+    hs.mouse.getCurrentScreen = () => null;
+    hs.screen = { main: () => null, primary: () => null };
+    await env.finish(call, "example");
+    assert.equal(env.windows.length, 1);
+    assert.equal(env.board.changeCount, 0);
+});
+
 test("shortcut: preview truncates by code point and line, but retry copies the complete original once", async (t) => {
     const env = shortcutEnv(t, "preview");
     const text = "😀".repeat(240) + "hidden\n";

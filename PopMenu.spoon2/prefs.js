@@ -49,6 +49,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     let actionOffset = navigation.actionOffset || 0;
     let notice = "";
 
+    const scanSummary = hs.ui.string("");
     const listRule = HSColor.hex("#00000000");
     const listTitle = hs.ui.string("");
     const rows = [];
@@ -172,7 +173,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const scanLabel = scanning || shortcuts || scanFailed ? t("Rescan", "重新掃描") : t("Scan", "掃描");
         return [
             rowItem(t("Scan input shortcuts", "掃描可接收輸入的捷徑"), scanLabel, scanShortcuts),
-            { label: status },
+            { summary: status },
             { divider: true },
             withHelp({ heading: t(`Shortcuts (${count})`, `捷徑（${count}）`), output: t("Output result mode", "輸出結果方式") },
                 "Copy: copy if safe, otherwise preview. Preview: choose whether to copy. Ignore: run and discard output. Off: remove from menu.",
@@ -243,12 +244,14 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 rowItem(t("Interface Text Size", "介面文字大小"), `${settings.uiFontSize} pt`, null,
                     "−", () => set("uiFontSize", Math.max(12, settings.uiFontSize - 1)),
                     "+", () => set("uiFontSize", Math.min(18, settings.uiFontSize + 1))),
-                choices(settings, t("Interface Density", "介面密度"), "uiDensity", [
+                withHelp(choices(settings, t("Interface Density", "介面密度"), "uiDensity", [
                     ["auto", t("Auto", "自動")], ["standard", t("Standard", "標準")], ["compact", t("Compact", "緊湊")],
                 ]),
+                    "Compact density reduces row spacing here. It does not change the selection menu in Menu & Pins.",
+                    "「緊湊」只縮小偏好設定的列距，不影響「選單與釘選」的精簡模式。"),
                 withHelp(choices(settings, t("Chinese Converter", "簡繁轉換引擎"), "zhConverterEngine", [["auto", t("Auto", "自動")], ["opencc", "OpenCC"], ["macos", "macOS"]]),
-                    "Auto prefers OpenCC, then macOS. Selecting OpenCC requires it to be installed.",
-                    "自動模式優先使用 OpenCC，找不到時改用 macOS；指定 OpenCC 則需先安裝。"),
+                    "Auto prefers OpenCC, then macOS. Selecting OpenCC shows a warning if it is unavailable.",
+                    "自動模式優先使用 OpenCC，找不到時改用 macOS；指定 OpenCC 而無法使用時會提示。"),
                 rowItem(t("Show Menu Bar Icon", "顯示選單列圖示"), settings.showMenuBarIcon === false ? t("Off", "關閉") : t("On", "開啟"), () => set("showMenuBarIcon", settings.showMenuBarIcon === false)),
             ],
             badge: [
@@ -339,11 +342,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         section = next;
         pageIndex = 0;
         notice = "";
-        if (section === "appearance") {
-            setStatus(initial.openccPath
-                ? `OpenCC: ${initial.openccPath}`
-                : t("OpenCC not found · Auto uses macOS", "未偵測到 OpenCC，自動模式使用 macOS"));
-        } else if (section === "backup" && initial.currentVersion) {
+        if (section === "backup" && initial.currentVersion) {
             setStatus(t(`Current version v${initial.currentVersion}`, `目前版本 v${initial.currentVersion}`));
         }
         refresh();
@@ -621,6 +620,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const arrowFont = HSFont.system(Math.max(16, size), "semibold");
     const switchWidth = size * 2 + 36;
     const optionWidth = Math.max(96, size * 6 + 12);
+    const narrow = layout.frame.w < 3 * optionWidth + 360;
+    const choiceWidth = narrow ? Math.min(100, optionWidth) : optionWidth;
+    const arrowSpace = 80 + 14;
     function helpButton(height, width, fallbackPress) {
         const title = hs.ui.string("");
         const info = HSImage.fromSymbol("info.circle");
@@ -659,7 +661,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const height = Math.min(28, rowHeight);
         const icon = HSImage.fromSymbol("circle");
         let lastIcon, switches, options, arrows, triple, help, outputHelp;
-        let threeWay = false;
+        let threeWay = false, hasArrows = false, pinAction, pinButton;
         window.hstack(() => {
             window.text(grip).font(HSFont.system(20)).opacity(0.72).frame({ w: 32, h: height });
             window.text(number).font(controlFont).opacity(0.72).frame({ w: 32 });
@@ -672,42 +674,56 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             } else window.text(name).font(labelFont);
             help = helpButton(height);
             window.spacer();
-            window.hstack(() => {
-                // Keep all groups right-aligned without a second flexible spacer.
-                const leading = index < 6 ? optionWidth : 0;
-                const bounds = { w: leading + 2 * optionWidth, h: height };
-                const inset = 2 * (optionWidth - switchWidth);
-                const option = i => threeWay ? triple.press[i + 1]() : options.press[i]();
-                window.zstack(() => {
-                    if (leading) triple = segmentedControl(optionWidth, height, controlFont, true, 3);
-                    if (outputTitle) window.hstack(() => {
-                        window.spacer();
-                        window.text(outputTitle).font(controlFont).frame({ w: 2 * optionWidth - switchWidth });
-                        window.rectangle().fill("clear").frame({ w: switchWidth, h: height });
-                    }).spacing(0).frame(bounds);
-                    window.hstack(() => {
-                        // Numeric values and three-way choices never occupy a row together.
-                        if (leading) window.text(detail).font(controlFont).frame({ w: leading });
-                        options = segmentedControl(optionWidth, height, controlFont, true);
-                    }).spacing(0).frame(bounds);
-                    window.hstack(() => {
-                        window.rectangle().fill("clear").frame({ w: leading + inset, h: height });
-                        switches = segmentedControl(switchWidth, height, controlFont, true);
-                    }).spacing(0).frame(bounds);
-                    // Split once at every visible edge or divider, including the narrow switches.
-                    hitStrip(height, [
-                        ...(leading ? [[leading, triple.press[0]]] : []),
-                        [inset, () => option(0)],
-                        [optionWidth - inset, () => tab === "actions" ? switches.press[0]() : option(0)],
-                        [optionWidth - switchWidth, () => tab === "actions" ? switches.press[0]() : option(1)],
-                        // The output heading shares the last segment's hit area; other pages keep its normal action.
-                        [switchWidth, () => tab === "actions" ? switches.press[1]() : option(1),
-                            outputTitle && ((width, press) => { outputHelp = helpButton(height, width, press); })],
-                    ]);
-                }).frame(bounds);
-                arrows = segmentedControl(40, height, arrowFont);
-            }).spacing(14);
-        }).spacing(size === 12 ? 4 : 7).frame({ w: "fill", h: rowHeight });
+            // Three-way choices never share a row with arrows. Overlay their columns
+            // rather than reserving both widths, even when the controls are hidden.
+            const hasTriple = index === 2 || index === 3;
+            const width = Math.max(hasTriple ? 3 * choiceWidth : 0, 2 * optionWidth, 2 * switchWidth + arrowSpace);
+            const bounds = { w: width, h: height };
+            const right = draw => window.hstack(() => {
+                window.spacer();
+                draw();
+            }).spacing(0).frame(bounds);
+            window.zstack(() => {
+                if (hasTriple) right(() => { triple = segmentedControl(choiceWidth, height, controlFont, true, 3); });
+                if (outputTitle) right(() => {
+                    window.text(outputTitle).font(controlFont).frame({ w: 2 * optionWidth - switchWidth });
+                    window.rectangle().fill("clear").frame({ w: switchWidth, h: height });
+                });
+                right(() => { options = segmentedControl(optionWidth, height, controlFont, true); });
+                right(() => {
+                    window.zstack(() => {
+                        window.text(detail).font(controlFont).frame({ w: optionWidth });
+                        pinButton = button(optionWidth, height);
+                    }).frame({ w: optionWidth, h: height });
+                    window.rectangle().fill("clear").frame({ w: arrowSpace, h: height });
+                });
+                right(() => {
+                    switches = segmentedControl(switchWidth, height, controlFont, true);
+                    window.rectangle().fill("clear").frame({ w: 14, h: height });
+                    arrows = segmentedControl(40, height, arrowFont, true);
+                });
+                // Distances from the right edge. Split the pointer layer at every
+                // possible boundary so only the currently visible group responds.
+                const edges = [0, 40, 80, arrowSpace, arrowSpace + switchWidth, arrowSpace + 2 * switchWidth,
+                    optionWidth, 2 * optionWidth, arrowSpace + optionWidth, width];
+                if (hasTriple) edges.push(choiceWidth, 2 * choiceWidth, 3 * choiceWidth);
+                const stops = [...new Set(edges)].sort((a, b) => b - a);
+                hitStrip(height, stops.slice(1).map((x, i) => {
+                    const press = () => {
+                        if (threeWay) return triple.press[2 - Math.floor(x / choiceWidth)]?.();
+                        if (tab === "actions" || hasArrows) {
+                            if (x < 80) return arrows.press[x < 40 ? 1 : 0]();
+                            if (x < arrowSpace) return;
+                            if (tab === "actions") return switches.press[1 - Math.floor((x - arrowSpace) / switchWidth)]?.();
+                            if (x < arrowSpace + optionWidth) return pinAction?.();
+                            return;
+                        }
+                        options.press[1 - Math.floor(x / optionWidth)]?.();
+                    };
+                    return [stops[i] - x, press, outputTitle && x === 0 && ((w, cb) => { outputHelp = helpButton(height, w, cb); })];
+                }));
+            }).frame(bounds);
+        }).spacing(narrow || size === 12 ? 4 : 7).frame({ w: "fill", h: rowHeight });
         rows.push((item) => {
             const action = !!item?.number;
             grip.set(action && !query ? "⠿" : "");
@@ -716,6 +732,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             outputHelp?.(item?.output ? item.help : "");
             number.set(item?.number || "");
             name.set(item?.label || "");
+            if (index === 1) scanSummary.set(item?.summary || "");
             if (index === 2) listRule.set(item?.divider ? "#808A9D66" : "clear");
             if (index === 3) listTitle.set(item?.heading || "");
             const symbol = item?.id || item?.symbol || "";
@@ -733,8 +750,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             const list = item?.options;
             threeWay = list?.length === 3;
             triple?.(...(threeWay ? list.map(choice) : []));
+            hasArrows = !!(item?.before || item?.after || (item?.onBefore && item?.onAfter));
+            pinAction = hasArrows && item?.onValue;
+            pinButton(pinAction ? item.value : "", pinAction);
             if (list?.length === 2) options(...list.map(choice));
-            else options?.([], item?.onValue ? [item.value, item.onValue] : []);
+            else options([], !hasArrows && item?.onValue ? [item.value, item.onValue] : []);
             if (action) {
                 switches([t("On", "開啟"), () => item.setEnabled(true), item.enabled ? accent : neutral],
                     [t("Off", "關閉"), () => item.setEnabled(false), item.enabled ? neutral : accent]);
@@ -761,8 +781,8 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     }
 
     function measure() {
-        const win = hs.ax.applicationElement(app)?.attributeValue("AXWindows")?.find(el => el.attributeValue("AXTitle") === windowTitle());
-        if (!win) return fallback();
+        const windows = hs.ax.applicationElement(app)?.attributeValue("AXWindows")?.filter(el => el.attributeValue("AXTitle") === windowTitle());
+        if (windows?.length !== 1) return fallback();
         const markers = [];
         function visit(el) {
             if (el.attributeValue("AXRole") === "AXStaticText") {
@@ -772,15 +792,16 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 if (pos && size) markers.push({ x: pos.x + size.w / 2, y: pos.y + size.h / 2 });
             } else for (const child of el.children() || []) visit(child);
         }
-        visit(win);
+        visit(windows[0]);
         markers.sort((a, b) => a.y - b.y);
         const count = Math.min(lines, actionItems.length);
-        if (markers.length !== count || count < 2) return fallback();
+        if (markers.length !== count || count < 2 || markers.some(m => !Number.isFinite(m.x) || !Number.isFinite(m.y))) return fallback();
         const pitch = (markers[count - 1].y - markers[0].y) / (count - 1);
         if (Math.abs(pitch - (rowHeight + gap)) > 2 || markers.some((m, i) =>
             Math.abs(m.y - markers[0].y - pitch * i) > 2 || Math.abs(m.x - markers[0].x) > 2)) return fallback();
         const frame = window.getFrame();
-        geometry = { grip: markers[0].x - frame.x, top: markers[0].y - frame.y - pitch / 2, pitch, count, w: frame.w, h: frame.h };
+        geometry = { grip: markers[0].x - frame.x, top: markers[0].y - frame.y - pitch / 2, pitch, count,
+            x: frame.x, y: frame.y, w: frame.w, h: frame.h, screen: commands.screenForFrame?.(frame) };
     }
 
     function prepareGeometry() {
@@ -803,15 +824,25 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
 
     // A window hit suppresses PopMenu's selection detector, even outside the list.
     function hit(point, requireFocus = false) {
-        if (!shown || !point || !app) return null;
+        if (!shown || !point) return null;
         const f = window.getFrame();
         const x = point.x - f.x, y = point.y - f.y;
         if (x < 0 || y < 0 || x >= f.w || y >= f.h) return null;
-        const top = hs.window.windowAtPoint(new HSPoint(point.x, point.y));
-        if (!top || top.pid !== app.pid || top.title !== windowTitle() || top.isMinimized || top.isVisible === false) return null;
+        // Unknown inside the frame: neither reorder nor seed a selection in the app behind it.
+        let top;
+        try { top = hs.window.windowAtPoint(new HSPoint(point.x, point.y)); }
+        catch (_) { return {}; }
+        if (!top || !app || top.pid == null) return {};
+        if (top.pid !== app.pid || top.title !== windowTitle() || top.isMinimized || top.isVisible === false) return null;
         if (requireFocus && (!top.isFocused || hs.application.frontmost()?.pid !== app.pid)) return null;
         if (!geometry || tab !== "actions") return {};
         if (f.w !== geometry.w || f.h !== geometry.h) { prepareGeometry(); return {}; }
+        if (f.x !== geometry.x || f.y !== geometry.y) {
+            const screen = commands.screenForFrame?.(f);
+            if (screen?.x !== geometry.screen?.x || screen?.y !== geometry.screen?.y) { prepareGeometry(); return {}; }
+            geometry.x = f.x;
+            geometry.y = f.y;
+        }
         const row = (y - geometry.top) / geometry.pitch;
         if (x < 12 || x >= f.w - 12 || row < 0 || row >= geometry.count) return {};
         return { index: actionOffset + Math.floor(row), gap: Math.round(row),
@@ -938,7 +969,10 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         actionCount = actionDefs.length;
         definitions = new Map(actionDefs.map(item => [item.id, item]));
         chinese = settings.language === "zh-Hant";
-        if (message !== undefined) setStatus(message);
+        if (section === "appearance") {
+            setStatus(initial.openccPath ? `OpenCC: ${initial.openccPath}`
+                : t("OpenCC not found · Auto uses macOS", "未偵測到 OpenCC，自動模式使用 macOS"));
+        } else if (message !== undefined) setStatus(message);
         const actions = tab === "actions";
         tabs([t("Actions & Order", "動作與排序"), () => openTab("actions"), actions ? accent : neutral],
             [t("Appearance & General", "外觀與一般設定"), () => openTab("general"), actions ? neutral : accent]);
@@ -991,9 +1025,10 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                     insertionLines.push(line);
                     window.rectangle().fill(line).frame({ w: "fill", h: 2 });
                     if (i === lines) break;
-                    if (i === 2) {
+                    if (i === 1 || i === 2) {
                         window.zstack(() => {
-                            divider(listRule);
+                            if (i === 1) window.text(scanSummary).font(controlFont).frame({ w: "fill" });
+                            else divider(listRule);
                             buildRow(i);
                         }).frame({ w: "fill", h: rowHeight });
                     } else buildRow(i);

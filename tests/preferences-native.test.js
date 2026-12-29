@@ -292,6 +292,7 @@ test("preferences: reuses the native window, resets navigation, persists order a
     ui.click("繁體中文");
     assert.equal(ui.settings.language, "zh-Hant");
     assert.equal(ui.buttons("繁體中文").length, 1);
+    assert.ok(ui.texts().some(text => text.includes("未偵測到 OpenCC")));
     ui.click("← 返回");
     assert.equal(ui.buttons("設定…").length, 7);
     ui.window.hide();
@@ -456,30 +457,35 @@ test("preferences: localized appearance choices immediately preview the real bad
 });
 
 
+function labelSpace(ui, label) {
+    const text = ui.nodes("text").find(n => n.label.value === label);
+    let row = text.parent;
+    while (row.size?.w !== "fill") row = row.parent;
+    const items = ui.children(row);
+    const groups = items.at(-1);
+    const controls = groups.size.w;
+    for (const layer of ui.children(groups)) {
+        const used = ui.children(layer).reduce((total, child) => total + (child.size?.w || 0), 0);
+        assert.ok(used <= controls, `layer uses ${used}pt of ${controls}pt`);
+    }
+    const fixed = items.slice(0, -1).reduce((total, item) => total + (item.size?.w || 0), 0);
+    return ui.frame.w - 28 - 12 - fixed - controls - row.gap * (items.length - 1);
+}
+
 test("preferences: hidden three-way choices leave room for 12pt English labels and timing values", (t) => {
     const ui = preferences(t, { uiFontSize: 12, hoverOpenDelay: 0.3, badgeAutoHideSeconds: 10 });
     ui.click("Appearance & General");
-    const labelSpace = label => {
-        const text = ui.nodes("text").find(n => n.label.value === label);
-        let row = text.parent;
-        while (row.size?.w !== "fill") row = row.parent;
-        const items = ui.children(row);
-        const groups = items.at(-1);
-        const controls = ui.children(groups).reduce((total, group) => total + group.size.w, groups.gap);
-        const fixed = items.slice(0, -1).reduce((total, item) => total + (item.size?.w || 0), 0);
-        return ui.frame.w - 28 - fixed - controls - row.gap * (items.length - 1);
-    };
     // AppKit system font widths. A timing value must not take space twice alongside an empty group.
     openSection(ui, "Badge & Trigger");
-    assert.ok(labelSpace("Preview Floating Badge") >= 133);
+    assert.ok(labelSpace(ui, "Preview Floating Badge") >= 133);
     ui.click("← General");
     openSection(ui, "Excluded Apps");
-    assert.ok(labelSpace("Choose Running App…") >= 129);
+    assert.ok(labelSpace(ui, "Choose Running App…") >= 129);
     ui.click("← General");
     openSection(ui, "Badge & Trigger");
     for (const [label, value, width] of [["Hover Open Delay", "300 ms", 103], ["Auto-Hide Timeout", "10.0 s", 108]]) {
         const number = ui.nodes("text").find(n => n.label.value === value);
-        assert.ok(labelSpace(label) >= width);
+        assert.ok(labelSpace(ui, label) >= width);
         assert.ok(number.size?.w >= 44, `missing space for ${value} inside the control column`);
     }
 });
@@ -502,9 +508,9 @@ test("preferences: segmented controls leave enough room for native button paddin
     assert.equal(on.parent.gap, 0);
     assert.notEqual(on.parent, down.parent);
     const groups = down.parent.parent.parent;
-    // The switches now share the single-column option overlay on every display.
-    assert.equal(groups, on.parent.parent.parent.parent.parent);
-    assert.ok(groups.gap >= 12 && groups.gap <= 16);
+    assert.equal(groups, on.parent.parent.parent);
+    const gap = ui.children(groups).at(-2).size.w;
+    assert.ok(gap >= 12 && gap <= 16);
     ui.click("Appearance & General");
     fits("Configure…", 92);
     assert.equal(ui.icons().length, 7);
@@ -522,6 +528,28 @@ test("preferences: never hand missing or non-finite screen coordinates to AppKit
         assert.ok(Object.values(layout.frame).every(Number.isFinite));
         assert.ok(layout.frame.w > 0 && layout.frame.h > 0);
     }
+});
+
+test("preferences: 640pt display leaves space for names, help and native controls at 18pt", t => {
+    const site = { ...sites(1)[0], name: "測".repeat(40) };
+    const ui = preferences(t, { uiFontSize: 18, customSearches: [site] }, { ...smallScreen, w: 640 });
+    const room = labelSpace(ui, "Open Link");
+    assert.ok(room >= 150, `only ${room}pt for the name`);
+    ui.click("Search Actions…");
+    ui.submit(0, "site1.example.org");
+    ui.help().hover(true);
+    assert.ok(ui.texts().some(s => s.includes(site.name) && s.includes("site1.example.org")));
+    ui.click("Clear Search");
+    ui.click("Appearance & General");
+    openSection(ui, "Window & Language");
+    assert.ok(labelSpace(ui, "Interface Density") >= 140);
+    assert.ok(ui.buttons("Standard")[0].size.w >= 96);
+    ui.click("OpenCC");
+    assert.equal(ui.settings.zhConverterEngine, "opencc");
+    ui.click("Actions & Order");
+    ui.click("↓", 2);
+    assert.equal(ui.settings.actionOrder[3], "revealfile");
+    assert.equal(ui.created, 1);
 });
 
 test("preferences: narrow displays scroll before rows collapse", () => {
@@ -717,7 +745,8 @@ test("shortcuts: fixed scan header keeps result rows pageable and chooser explai
     assert.ok(ui.texts().some(text => text.includes("Scanning")));
     tasks.resolve(1, "c\x1fOther\x1es0\x1fRenamed");
     await finishCommand();
-    assert.ok(ui.texts().some(text => text.includes("Found 2 input shortcut")));
+    const summary = ui.nodes("text").find(node => node.label.value.includes("Found 2 input shortcut"));
+    assert.equal(summary?.size?.w, "fill", "the status must not compete with hidden mode controls for space");
     assert.ok(ui.texts().includes("Shortcuts (13)"));
     assert.ok(ui.texts().includes("Renamed"));
     ui.click("Copy");
@@ -868,7 +897,9 @@ for (const zh of [false, true]) {
         assert.equal(title.label.value, "");
         assert.equal(ui.buttons(zh ? "說明" : "Help").length, numbers(ui).length);
         hit.press();
-        assert.equal(ui.settings.actionEnabled.unix_local, false);
+        // The same rightmost 40pt now belongs to the fourth row's down arrow.
+        assert.equal(ui.settings.actionOrder[4], "unix_local");
+        assert.equal(ui.settings.actionEnabled.unix_local, true);
     });
 }
 
@@ -1026,10 +1057,12 @@ test("preferences: all seven General buttons share a fixed trailing column indep
         const column = pair.parent.parent;
         assert.deepEqual(column.size, pair.parent.size, "the outer layer must not share elastic space with the row spacer");
         assert.equal(pair.size.w, 2 * button.size.w);
-        const groupWidth = ui.children(pair.parent).reduce((sum, n) => sum + n.size.w, 0);
-        assert.equal(column.size.w, groupWidth);
-        const [leading, switches] = ui.children(ui.children(column).at(-2));
-        assert.equal(leading.size.w + switches.size.w, column.size.w);
+        const [spacer, group] = ui.children(pair.parent);
+        assert.equal(spacer.kind, "spacer");
+        assert.equal(group, pair);
+        assert.ok(column.size.w >= group.size.w);
+        const [, switches, gap, arrows] = ui.children(ui.children(column).at(-2));
+        assert.ok(switches.size.w + gap.size.w + arrows.size.w <= column.size.w);
         assert.equal(switches.size.w, 128);
     }
 });
@@ -1050,7 +1083,9 @@ test("preferences: full segment backgrounds invoke the active callback once and 
         const cells = ui.children(strip);
         const width = cells.reduce((n,cell) => n + cell.size.w, 0);
         assert.equal(width, shared ? ui.children(shared)[0].size.w : pair.size.w);
-        let x = width - (ui.children(controls).length - side) * button.size.w + inset;
+        const siblings = ui.children(pair.parent);
+        const trailing = shared ? siblings.slice(siblings.indexOf(pair) + 1).reduce((n, item) => n + item.size.w, 0) : 0;
+        let x = width - trailing - (ui.children(controls).length - side) * button.size.w + inset;
         for (const cell of cells) {
             const target = cell.kind === "layer" ? ui.children(cell).at(-1) : cell;
             assert.equal(target.kind, "rectangle");
@@ -1213,6 +1248,9 @@ for (const zh of [false, true]) {
         ui.click(zh ? "全部開啟" : "Enable All");
         assert.equal(Object.keys(ui.settings.actionEnabled).length, 20);
         assert.ok(Object.values(ui.settings.actionEnabled).every(Boolean));
+        const shortcut = actionRow(ui, zh ? "macOS 捷徑" : "macOS Shortcuts");
+        ui.help(shortcut).hover(true);
+        assert.ok(ui.texts().some(s => s.includes(zh ? "輸出方式" : "output mode")));
         const custom = preferences(t, { language: zh ? "zh-Hant" : "en", customSearches: [{ ...sites(1)[0], name }] });
         custom.click(zh ? "搜尋動作…" : "Search Actions…");
         custom.submit(0, "RGB");
@@ -1378,7 +1416,7 @@ test("events: wheel follows macOS, respects coverage, accumulates fractions and 
     ui.wheel(-1);
     assert.equal(numbers(ui)[0], 5);
     ui.top.isMinimized = false;
-    ui.frame.x -= 900;
+    ui.frame.x -= 30;
     ui.wheel(1);
     assert.equal(numbers(ui)[0], 4);
     ui.click("Search Actions…");
@@ -1445,11 +1483,28 @@ test("events: cancel on Escape, outside, lost focus, tab, hide or stop; stale ti
     assert.equal(ui.taps, 0);
 });
 
+for (const failure of ["null", "exception"]) {
+    test(`events: unknown window (${failure}) inside Preferences never starts a selection or reorder`, t => {
+        const ui = gestureWindow(t);
+        ui.front = { pid: 22, bundleID: "example.editor", isRunning: true, isActive: true };
+        hs.window.windowAtPoint = () => {
+            if (failure === "exception") throw Error("window lookup unavailable");
+            return null;
+        };
+        const outside = ui.at(2, -30);
+        ui.send(1, ui.at(2)); ui.send(3, ui.at(5)); ui.send(2, outside); ui.flush();
+        assert.equal(ui.reads, 0);
+        assert.equal(ui.writes, 0);
+        ui.send(1, outside); ui.send(3, ui.at(5, -30)); ui.send(2, ui.at(5, -30)); ui.flush();
+        assert.ok(ui.reads > 0, "outside the frame the editor still receives selection detection");
+    });
+}
+
 test("events: non-grips and aborted drags never fall through to automatic selection in another app", t => {
     const ui = gestureWindow(t);
     ui.front = { pid: 22, bundleID: "example.editor", isRunning: true, isActive: true };
     for (const x of [38, 240]) {
-        ui.send(1, ui.at(2, x)); ui.send(3, ui.at(5)); ui.send(2, ui.at(0)); ui.flush();
+        ui.send(1, ui.at(2, x)); ui.send(3, ui.at(5)); ui.send(2, ui.at(5, -30)); ui.flush();
         assert.equal(ui.reads, 0);
         assert.equal(ui.writes, 0);
     }
@@ -1457,6 +1512,46 @@ test("events: non-grips and aborted drags never fall through to automatic select
     ui.send(1, ui.at(2)); ui.send(3, ui.at(5)); ui.send(2, ui.at(5)); ui.flush();
     assert.ok(ui.reads > 0 && ui.preview);
 });
+
+test("events: moving within a screen uses relative positions, changing display or size remeasures", t => {
+    const ui = gestureWindow(t);
+    hs.screen.all = () => [{ frame: thirteenRows }, { frame: { ...thirteenRows, x: -880 } }];
+    ui.frame.x += 10;
+    ui.wheel(-1);
+    assert.equal(numbers(ui)[0], 2);
+    ui.frame.x -= 880;
+    ui.wheel(-1);
+    assert.equal(numbers(ui)[0], 2, "do not scroll with geometry from another screen");
+    ui.flush();
+    ui.wheel(-1);
+    assert.equal(numbers(ui)[0], 3);
+    ui.frame.w += 8;
+    ui.wheel(-1);
+    assert.equal(numbers(ui)[0], 3);
+    ui.flush();
+    ui.wheel(-1);
+    assert.equal(numbers(ui)[0], 4);
+});
+
+for (const invalid of ["duplicate window", "non-finite marker"]) {
+    test(`events: ${invalid} disables gestures rather than guessing row positions`, t => {
+        const ui = gestureWindow(t);
+        const application = hs.ax.applicationElement;
+        hs.ax.applicationElement = () => {
+            const windows = application().attributeValue("AXWindows");
+            if (invalid === "duplicate window") windows.push(windows[0]);
+            else windows[0].children()[0].attributeValue("AXPosition").x = NaN;
+            return { attributeValue: () => windows };
+        };
+        ui.window.hide();
+        ui.spoon.openPreferencesWindow(); ui.flush();
+        ui.wheel(-1);
+        assert.equal(numbers(ui)[0], 1);
+        assert.ok(ui.texts().some(s => s.includes("arrows")));
+        ui.click("Scroll Down");
+        assert.equal(numbers(ui)[0], 2);
+    });
+}
 
 test("events: unavailable AX keeps button navigation and sorting usable", t => {
     const ui = gestureWindow(t);
@@ -1640,7 +1735,11 @@ test("context help: clipboard fallback appears on hover, leaving restores conver
     ui.click("← 返回");
     openSection(ui, "語言與視窗");
     assert.ok(ui.texts().includes("簡繁轉換引擎"));
-    const converter = ui.help();
+    const density = ui.help();
+    density.hover(true);
+    assert.ok(ui.texts().some(s => s.includes("緊湊") && s.includes("精簡")));
+    density.hover(false);
+    const converter = ui.help(1);
     converter.hover(true);
     assert.ok(ui.texts().some(s => s.includes("優先") && s.includes("OpenCC")));
     converter.hover(false);
