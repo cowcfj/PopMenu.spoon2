@@ -1053,16 +1053,7 @@ function scanInputShortcuts() {
         return resultText
     `;
     return runAppleScriptSubprocess(script).then((res) => {
-        if (!res || !res.success) {
-            return {
-                ok: false,
-                shortcuts: [],
-                error: t(
-                    "Unable to scan Shortcuts. Allow Hammerspoon 2 Automation permission for Shortcuts Events.",
-                    "無法掃描捷徑，請確認已允許 Hammerspoon 2 的「自動化 → Shortcuts Events」權限"
-                ),
-            };
-        }
+        if (!res?.success) return { ok: false };
         const raw = res.result || "";
         const shortcuts = [];
         const seen = new Set();

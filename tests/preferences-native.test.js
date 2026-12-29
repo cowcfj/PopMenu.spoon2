@@ -4,7 +4,7 @@ const { createPreferencesView, preferencesLayout } = require("../PopMenu.spoon2/
 const spoonPath = require.resolve("../PopMenu.spoon2/init.js");
 
 // HSUIWindow is a single builder: modifiers apply to the current element, not a saved view.
-function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }, controller) {
+function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }, controller, commands) {
     const previous = { hs: globalThis.hs, HSColor: globalThis.HSColor, HSFont: globalThis.HSFont, HSImage: globalThis.HSImage, HSSize: globalThis.HSSize, HSPoint: globalThis.HSPoint };
     const cached = require.cache[spoonPath];
     delete require.cache[spoonPath];
@@ -116,7 +116,7 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
     ui.spoon = spoon;
     if (controller) {
         ui.frame = { w: 660, h: 780 };
-        createPreferencesView(window, controller);
+        createPreferencesView(window, controller, commands);
     } else {
         spoon.init();
         spoon.openPreferencesWindow();
@@ -743,6 +743,135 @@ test("shortcuts: failed scan keeps the last success without inventing missing en
     assert.ok(ui.texts().includes("Lost"));
 });
 
+test("shortcuts: paging cancels a scan immediately; the next success returns to page one", async t => {
+    const enabledShortcuts = Array.from({ length: 7 }, (_, i) => ({ id: `s${i}`, name: `Item ${i}` }));
+    const ui = preferences(t, { enabledShortcuts }, smallScreen);
+    const tasks = mockTasks();
+    general(ui, "macOS Shortcuts");
+    const scan = ui.buttons("Scan")[0];
+    ui.click("Scan");
+    ui.click("Next");
+    assert.ok(ui.texts().some(s => s.includes("Not scanned")));
+    assert.ok(ui.texts().includes("Item 6"));
+    assert.equal(ui.buttons("Scan")[0], scan);
+    tasks.resolve(0, "s0\x1fExpired");
+    await finishCommand();
+    assert.deepEqual(ui.settings.enabledShortcuts, enabledShortcuts);
+    ui.click("Scan");
+    ui.click("Rescan");
+    tasks.resolve(1, "", 1);
+    await finishCommand();
+    assert.ok(ui.texts().some(s => s.includes("Scanning")));
+    tasks.resolve(2, "s0\x1fFirst\x1es0\x1fDuplicate");
+    await finishCommand();
+    assert.ok(ui.texts().includes("First"));
+    assert.ok(ui.texts().some(s => s.includes("Found 1")));
+    assert.equal(ui.buttons("Previous").length, 0);
+    ui.click("Next");
+    ui.click("Copy");
+    choose(ui, "Off");
+    assert.equal(ui.buttons("Previous").length, 0);
+    assert.ok(ui.texts().includes("Shortcuts (6)"));
+});
+
+test("shortcuts: choosing or canceling during a scan restores the complete previous state", async t => {
+    const ui = preferences(t, { enabledShortcuts: [{ id: "a", name: "Saved" }] });
+    const tasks = mockTasks();
+    general(ui, "macOS Shortcuts");
+    ui.click("Scan");
+    ui.click("Copy");
+    assert.ok(ui.texts().some(s => s.includes("Not scanned")));
+    ui.chooser.onSelect(null);
+    tasks.resolve(0, "a\x1fToo late");
+    await finishCommand();
+    assert.ok(ui.texts().includes("Saved"));
+    ui.click("Scan");
+    tasks.resolve(1, "b\x1fRetained");
+    await finishCommand();
+    ui.click("Rescan");
+    tasks.resolve(2, "", 1);
+    await finishCommand();
+    const failed = ui.texts();
+    assert.ok(failed.includes("Retained") && failed.includes("Saved"));
+    ui.click("Rescan");
+    assert.ok(!ui.texts().some(s => s.includes("Automation")));
+    ui.click("Copy");
+    assert.deepEqual(ui.texts(), failed);
+    choose(ui, "Preview");
+    tasks.resolve(3, "a\x1fExpired");
+    await finishCommand();
+    assert.deepEqual(ui.settings.enabledShortcuts, [{ id: "a", name: "Saved", output: "preview" }]);
+    assert.ok(ui.texts().some(s => s.includes("Last result")));
+    ui.click("Rescan");
+    ui.click("Reset Defaults");
+    ui.confirm(1);
+    assert.ok(ui.texts().some(s => s.includes("Last result")));
+    ui.window.hide();
+    ui.spoon.openPreferencesWindow();
+    general(ui, "macOS Shortcuts");
+    tasks.resolve(4, "a\x1fHidden");
+    await finishCommand();
+    assert.ok(ui.texts().includes("Saved") && !ui.texts().includes("Retained"));
+    assert.ok(ui.texts().some(s => s.includes("Not scanned")));
+});
+
+test("shortcuts: only a successful empty scan marks missing; first failure is not a last result", async t => {
+    const ui = preferences(t, { enabledShortcuts: [{ id: "a", name: "Saved" }] });
+    general(ui, "macOS Shortcuts");
+    const tasks = mockTasks();
+    ui.click("Scan");
+    tasks.resolve(0, "", 1, "private data");
+    await finishCommand();
+    assert.ok(ui.texts().includes("Saved"));
+    assert.ok(ui.texts().some(s => s.includes("Automation")));
+    assert.ok(!ui.texts().some(s => /Last result|private data|Not found/.test(s)));
+    ui.click("Rescan");
+    tasks.resolve(1);
+    await finishCommand();
+    assert.ok(ui.texts().includes("Saved · Not found"));
+    ui.click("Copy");
+    choose(ui, "Off");
+    assert.ok(ui.texts().includes("No shortcuts available yet"));
+    assert.equal(ui.buttons("Rescan").length, 1);
+});
+
+test("shortcuts: a thrown scan error is localized and never displays raw input", async t => {
+    const settings = { language: "zh-Hant", uiFontSize: 14, actionOrder: [], enabledShortcuts: [] };
+    const ui = preferences(t, settings, smallScreen, { getPreferencesSnapshot: () => ({ settings, actionDefs: [] }) },
+        { scanShortcuts() { throw new Error("private data"); } });
+    ui.click("外觀與一般設定");
+    openSection(ui, "macOS 捷徑");
+    ui.click("掃描");
+    await finishCommand();
+    assert.ok(!ui.texts().some(s => s.includes("private data")));
+    assert.ok(ui.texts().some(s => s.includes("自動化") && s.includes("Shortcuts Events")));
+});
+
+for (const zh of [false, true]) {
+    test(`shortcuts: mode help sits in the output column and explains all choices (${zh})`, t => {
+        const ui = preferences(t, { language: zh ? "zh-Hant" : "en", uiFontSize: 18, enabledShortcuts: [{ id: "a", name: "Test" }] }, smallScreen);
+        ui.click(zh ? "外觀與一般設定" : "Appearance & General");
+        openSection(ui, zh ? "macOS 捷徑" : "macOS Shortcuts");
+        const hit = ui.help();
+        hit.hover(true);
+        const modes = zh ? ["複製", "預覽", "忽略", "關閉"] : ["Copy", "Preview", "Ignore", "Off"];
+        assert.ok(ui.texts().some(s => modes.every(mode => s.includes(mode))));
+        const title = ui.nodes("text").find(n => n.label.value === (zh ? "輸出結果方式" : "Output result mode"));
+        assert.ok(title.size.w > ui.buttons(modes[0])[0].size.w);
+        hit.hover(false);
+        ui.click(modes[0]);
+        assert.equal(ui.chooser.searchSubText, true);
+        assert.equal(ui.chooser.choices.length, 4);
+        assert.ok(ui.chooser.choices.find(c => c.mode === "copy").subText.includes(zh ? "無法確認" : "unverified"));
+        ui.chooser.onSelect(null);
+        ui.click(zh ? "動作與排序" : "Actions & Order");
+        assert.equal(title.label.value, "");
+        assert.equal(ui.buttons(zh ? "說明" : "Help").length, numbers(ui).length);
+        hit.press();
+        assert.equal(ui.settings.actionEnabled.unix_local, false);
+    });
+}
+
 test("backup: invalid shortcut output rejects the whole import", async (t) => {
     const ui = preferences(t, { language: "en" });
     general(ui, "Backup & Updates");
@@ -923,9 +1052,10 @@ test("preferences: full segment backgrounds invoke the active callback once and 
         assert.equal(width, shared ? ui.children(shared)[0].size.w : pair.size.w);
         let x = width - (ui.children(controls).length - side) * button.size.w + inset;
         for (const cell of cells) {
-            assert.equal(cell.kind, "rectangle");
-            assert.equal(cell.size.h, button.size.h);
-            if (x < cell.size.w) return cell.press;
+            const target = cell.kind === "layer" ? ui.children(cell).at(-1) : cell;
+            assert.equal(target.kind, "rectangle");
+            assert.equal(target.size.h, button.size.h);
+            if (x < cell.size.w) return target.press;
             x -= cell.size.w;
         }
         assert.fail(`No target for ${name}`);

@@ -59,19 +59,23 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const labelFont = HSFont.system(size);
     const controlFont = HSFont.system(Math.max(12, size - 1), "medium");
     let tabs, toolbar, previous, next, enableAll, reset;
-    let { tab = "actions", section = "", pageIndex = 0, query = "", shortcuts = null, shortcutState = null } = navigation;
+    let { tab = "actions", section = "", pageIndex = 0, query = "", shortcuts = null, scanFailed = false } = navigation;
     let generation = 0;
-    let shortcutLastSuccess = shortcuts;
-    let shortcutScan = shortcutState || { phase: shortcutLastSuccess ? "success" : "never", error: "" };
+    // An in-flight scan never replaces the last completed result or error.
+    let scanning = false;
     function clearHelp() {
         hovered = pinnedHelp = "";
         showHint();
     }
     function showHint() {
-        hint.set(dragHint || hovered || pinnedHelp || notice);
+        const scanError = section === "shortcuts" && scanFailed && !scanning
+            ? t("Scan failed. Check Automation access to Shortcuts Events for Hammerspoon 2.",
+                "掃描失敗，請確認 Hammerspoon 2 的「自動化 → Shortcuts Events」權限。") : "";
+        hint.set(dragHint || hovered || pinnedHelp || scanError || notice);
     }
     function invalidate() {
         generation++;
+        scanning = false;
         cancelDrag();
         clearHelp();
     }
@@ -112,7 +116,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         ];
     }
 
-    function listHeader(settings) {
+    function listHeader(settings, rowCount) {
         if (section === "pins") {
             const count = settings.pinnedActionIds.length;
             const total = `${count}/${initial.maxPins}`;
@@ -128,7 +132,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                     "最多釘選六項，排序獨立。停用仍佔名額，智慧動作只在選字符合時顯示。"),
             ];
         }
-        if (section === "shortcuts") return shortcutHeader(settings);
+        if (section === "shortcuts") return shortcutHeader(settings, rowCount);
         if (section === "exclusions") return exclusionHeader(settings.autoBadgeExcludedApps.length);
         if (section !== "customSearches") return [];
         const count = settings.customSearches.length;
@@ -158,41 +162,21 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         });
     }
 
-    function shortcutItems(settings) {
-        const enabled = new Map(settings.enabledShortcuts.map(item => [item.id, item.output || "copy"]));
-        const found = new Set((shortcutLastSuccess || []).map(item => item.id));
-        const items = settings.enabledShortcuts.concat((shortcutLastSuccess || []).filter(item => !enabled.has(item.id)));
-        const markMissing = shortcutScan.phase === "success";
-        return items.map(item => ({
-            ...item,
-            missing: markMissing && !found.has(item.id),
-        }));
-    }
-
-    function cancelShortcutScan() {
-        if (shortcutScan.phase !== "scanning") return;
-        shortcutScan = shortcutScan.previous || { phase: "never", error: "" };
-    }
-
-    function shortcutHeader(settings) {
-        const items = shortcutItems(settings);
+    function shortcutHeader(settings, count) {
         const configured = settings.enabledShortcuts.length;
-        const state = shortcutScan.phase;
-        const status = state === "scanning"
-            ? t(`Scanning… · ${configured} configured`, `掃描中… · 已設定 ${configured} 個`)
-            : state === "success"
-                ? t(`Found ${shortcutLastSuccess.length} input shortcut(s) · ${configured} enabled`, `找到 ${shortcutLastSuccess.length} 個支援輸入的捷徑 · 已啟用 ${configured} 個`)
-                : state === "failed"
-                    ? t(`Last result: ${shortcutScan.error}`, `上次結果：${shortcutScan.error}`)
-                    : t(`Not scanned · ${configured} configured`, `尚未掃描 · 已設定 ${configured} 個`);
-        const scanLabel = state === "never" ? t("Scan", "掃描") : t("Rescan", "重新掃描");
+        let summary = t("Not scanned", "尚未掃描");
+        if (scanning) summary = t("Scanning…", "掃描中…");
+        else if (scanFailed) summary = shortcuts ? t("Scan failed · Last result", "掃描失敗 · 上次結果") : t("Scan failed", "掃描失敗");
+        else if (shortcuts) summary = t(`Found ${shortcuts.length} input shortcut(s)`, `本次找到 ${shortcuts.length} 個`);
+        const status = summary + t(` · ${configured} enabled`, ` · 已啟用 ${configured} 個`);
+        const scanLabel = scanning || shortcuts || scanFailed ? t("Rescan", "重新掃描") : t("Scan", "掃描");
         return [
-            rowItem(t("Scan input shortcuts", "掃描可接收輸入的捷徑"), scanLabel, () => runCommand("scanShortcuts")),
+            rowItem(t("Scan input shortcuts", "掃描可接收輸入的捷徑"), scanLabel, scanShortcuts),
             { label: status },
             { divider: true },
-            withHelp({ heading: t(`Shortcuts (${items.length})`, `捷徑（${items.length}）`), value: t("Output result mode", "輸出結果方式") },
-                "Choose how each shortcut result is handled. Copy is guarded against clipboard changes and falls back to preview.",
-                "選擇每個捷徑結果的處理方式。「複製」會防護剪貼簿變動，無法確認時改用預覽。"),
+            withHelp({ heading: t(`Shortcuts (${count})`, `捷徑（${count}）`), output: t("Output result mode", "輸出結果方式") },
+                "Copy: copy if safe, otherwise preview. Preview: choose whether to copy. Ignore: run and discard output. Off: remove from menu.",
+                "複製：無法安全複製時改用預覽。預覽：自行決定是否複製。忽略：執行但不取用結果。關閉：從選單移除。"),
         ];
     }
 
@@ -200,17 +184,19 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const labels = { off: t("Off", "關閉"), copy: t("Copy", "複製"), preview: t("Preview", "預覽"), ignore: t("Ignore", "忽略") };
         const descriptions = {
             off: t("Remove this shortcut from PopMenu.", "從 PopMenu 移除此捷徑。"),
-            copy: t("Try to copy the result; clipboard changes, failed writes or a new selection fall back to preview.", "嘗試複製結果；剪貼簿變動、寫入失敗或正在讀取新選字時改用預覽。"),
+            copy: t("Copy text; preview if the clipboard changed or is unverified, writing failed, or a new selection is being read.", "嘗試複製文字；剪貼簿變動、無法確認、寫入失敗或正在讀取新選字時改用預覽。"),
             preview: t("Show a preview and let you decide whether to copy.", "顯示預覽，由你決定是否複製。"),
             ignore: t("Run the shortcut without using its result.", "執行捷徑但不取用結果。"),
         };
         const enabled = new Map(settings.enabledShortcuts.map(item => [item.id, item.output || "copy"]));
-        const items = shortcutItems(settings).map(({ id, name, missing }) => {
+        const found = new Set((shortcuts || []).map(item => item.id));
+        const items = settings.enabledShortcuts.concat((shortcuts || []).filter(item => !enabled.has(item.id)));
+        return items.map(({ id, name }) => {
             const mode = enabled.get(id) || "off";
+            const missing = shortcuts && !scanning && !scanFailed && !found.has(id);
             const suffix = missing ? t(" · Not found", " · 未找到") : "";
             return rowItem(name + suffix, labels[mode], () => {
-                const request = ++generation;
-                cancelShortcutScan();
+                const request = beginDialog();
                 const options = Object.entries(labels).map(([value, label]) => ({
                     mode: value,
                     text: (value === mode ? "✓ " : "") + label,
@@ -229,7 +215,6 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 chooser.show();
             });
         });
-        return items.length ? items : [{ label: t("No shortcuts available yet", "尚無可管理的捷徑") }];
     }
 
     function settingsRows(settings) {
@@ -305,48 +290,51 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         }
     }
 
-    async function runCommand(name) {
+    function beginDialog() {
         const request = ++generation;
-        const { settings } = controller.getPreferencesSnapshot();
-        if (name === "scanShortcuts") {
-            const previous = shortcutScan.phase === "scanning"
-                ? shortcutScan.previous
-                : { phase: shortcutScan.phase, error: shortcutScan.error };
-            shortcutScan = { phase: "scanning", previous };
+        if (scanning) {
+            scanning = false;
             refresh();
         }
+        return request;
+    }
+
+    async function scanShortcuts() {
+        const request = ++generation;
+        const { settings } = controller.getPreferencesSnapshot();
+        scanning = true;
+        refresh();
+        let result;
+        try { result = await commands.scanShortcuts(); }
+        catch (_) { result = null; }
+        if (request !== generation || section !== "shortcuts" || settings !== controller.getPreferencesSnapshot().settings) return;
+        scanning = false;
+        scanFailed = !result?.ok;
+        if (!scanFailed) {
+            shortcuts = result.shortcuts;
+            controller.syncShortcutNames(shortcuts);
+            pageIndex = 0;
+        }
+        refresh();
+    }
+
+    async function runCommand(name) {
+        const request = ++generation;
         try {
             const result = name === "importSettings"
                 ? await commands.importSettings(() => request === generation)
                 : await commands[name]?.();
             if (request !== generation) return;
             let message = result?.fileName || "";
-            if (name === "scanShortcuts") {
-                if (settings !== controller.getPreferencesSnapshot().settings) return;
-                if (result?.ok) {
-                    shortcuts = result.shortcuts;
-                    shortcutLastSuccess = result.shortcuts;
-                    shortcutScan = { phase: "success", error: "" };
-                    controller.syncShortcutNames(shortcuts);
-                    message = t(`Found ${shortcuts.length} input shortcut(s)`, `找到 ${shortcuts.length} 個支援輸入的捷徑`);
-                } else {
-                    shortcutScan = { phase: "failed", previous: shortcutScan.previous, error: result?.error || t("Scan failed", "掃描失敗") };
-                    message = shortcutScan.error;
-                }
-            } else if (name === "importSettings" && result?.ok) resetNavigation();
+            if (name === "importSettings" && result?.ok) resetNavigation();
             if (result?.canceled) message = t("Canceled", "已取消");
             refresh(result?.error || message);
         } catch (error) {
-            if (request !== generation) return;
-            if (name === "scanShortcuts") {
-                shortcutScan = { phase: "failed", previous: shortcutScan.previous, error: String(error) };
-                refresh(shortcutScan.error);
-            } else setStatus(String(error));
+            if (request === generation) setStatus(String(error));
         }
     }
 
     function openSection(next) {
-        cancelShortcutScan();
         invalidate();
         section = next;
         pageIndex = 0;
@@ -515,8 +503,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         query = "";
         actionOffset = 0;
         shortcuts = null;
-        shortcutLastSuccess = null;
-        shortcutScan = { phase: "never", error: "" };
+        scanFailed = scanning = false;
     }
 
     function openTab(name) {
@@ -539,7 +526,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     }
 
     function confirmReset() {
-        const request = ++generation;
+        const request = beginDialog();
         hs.ui.dialog(t("Reset all Preferences to defaults?", "要將所有偏好設定還原為預設值嗎？"))
             .buttons([t("Reset", "重設"), t("Cancel", "取消")])
             .onButton((index) => {
@@ -577,8 +564,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     // A single top layer handles pointer input. Native buttons remain for keyboard and AX.
     function hitStrip(height, cells) {
         window.hstack(() => {
-            for (const [width, press] of cells) {
-                window.rectangle().fill("#00000004").frame({ w: width, h: height }).onClick(press);
+            for (const [width, press, render] of cells) {
+                if (render) render(width, press);
+                else window.rectangle().fill("#00000004").frame({ w: width, h: height }).onClick(press);
             }
         }).spacing(0);
     }
@@ -633,11 +621,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const arrowFont = HSFont.system(Math.max(16, size), "semibold");
     const switchWidth = size * 2 + 36;
     const optionWidth = Math.max(96, size * 6 + 12);
-    function helpButton(height) {
+    function helpButton(height, width, fallbackPress) {
         const title = hs.ui.string("");
         const info = HSImage.fromSymbol("info.circle");
         const image = info && HSImage.fromSymbol("info.circle");
-        const bounds = { w: image ? 36 : 60, h: height };
+        const bounds = { w: width || (image ? 36 : 60), h: height };
         let text = "";
         const pin = () => {
             if (!text || drag) return;
@@ -653,7 +641,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 if (over) hovered = text;
                 else if (hovered === text) hovered = "";
                 showHint();
-            }).onClick(pin);
+            }).onClick(() => text ? pin() : fallbackPress?.());
         }).frame(bounds);
         return value => {
             text = value || "";
@@ -667,9 +655,10 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const number = hs.ui.string("");
         const name = hs.ui.string("");
         const detail = hs.ui.string("");
+        const outputTitle = index === 3 ? hs.ui.string("") : null;
         const height = Math.min(28, rowHeight);
         const icon = HSImage.fromSymbol("circle");
-        let lastIcon, switches, options, arrows, triple, help;
+        let lastIcon, switches, options, arrows, triple, help, outputHelp;
         let threeWay = false;
         window.hstack(() => {
             window.text(grip).font(HSFont.system(20)).opacity(0.72).frame({ w: 32, h: height });
@@ -691,6 +680,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 const option = i => threeWay ? triple.press[i + 1]() : options.press[i]();
                 window.zstack(() => {
                     if (leading) triple = segmentedControl(optionWidth, height, controlFont, true, 3);
+                    if (outputTitle) window.hstack(() => {
+                        window.spacer();
+                        window.text(outputTitle).font(controlFont).frame({ w: 2 * optionWidth - switchWidth });
+                        window.rectangle().fill("clear").frame({ w: switchWidth, h: height });
+                    }).spacing(0).frame(bounds);
                     window.hstack(() => {
                         // Numeric values and three-way choices never occupy a row together.
                         if (leading) window.text(detail).font(controlFont).frame({ w: leading });
@@ -706,7 +700,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                         [inset, () => option(0)],
                         [optionWidth - inset, () => tab === "actions" ? switches.press[0]() : option(0)],
                         [optionWidth - switchWidth, () => tab === "actions" ? switches.press[0]() : option(1)],
-                        [switchWidth, () => tab === "actions" ? switches.press[1]() : option(1)],
+                        // The output heading shares the last segment's hit area; other pages keep its normal action.
+                        [switchWidth, () => tab === "actions" ? switches.press[1]() : option(1),
+                            outputTitle && ((width, press) => { outputHelp = helpButton(height, width, press); })],
                     ]);
                 }).frame(bounds);
                 arrows = segmentedControl(40, height, arrowFont);
@@ -715,7 +711,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         rows.push((item) => {
             const action = !!item?.number;
             grip.set(action && !query ? "⠿" : "");
-            help(item?.help);
+            help(item?.output ? "" : item?.help);
+            outputTitle?.set(item?.output || "");
+            outputHelp?.(item?.output ? item.help : "");
             number.set(item?.number || "");
             name.set(item?.label || "");
             if (index === 2) listRule.set(item?.divider ? "#808A9D66" : "clear");
@@ -934,11 +932,8 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         resetGeometry();
         clearHelp();
         if (commands.relayout && (actionCount !== actionDefs.length || size !== settings.uiFontSize || density !== settings.uiDensity)) {
-            const savedShortcutState = shortcutScan.phase === "scanning"
-                ? shortcutScan.previous || { phase: "never", error: "" }
-                : { phase: shortcutScan.phase, error: shortcutScan.error };
             if (commands.relayout({ tab, section, pageIndex, query, actionOffset,
-                shortcuts: shortcutLastSuccess, shortcutState: savedShortcutState, message: message ?? notice }) !== false) return;
+                shortcuts, scanFailed, message: message ?? notice }) !== false) return;
         }
         actionCount = actionDefs.length;
         definitions = new Map(actionDefs.map(item => [item.id, item]));
@@ -967,7 +962,8 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         enableAll("");
         toolbar(section ? t("← General", "← 返回") : "", () => openSection(""));
         const source = settingsRows(settings);
-        const pinned = listHeader(settings);
+        const pinned = listHeader(settings, source.length);
+        if (section === "shortcuts" && !source.length) source.push({ label: t("No shortcuts available yet", "尚無可管理的捷徑") });
         const capacity = lines - pinned.length;
         const pages = Math.max(1, Math.ceil(source.length / capacity));
         pageIndex = Math.min(pageIndex, pages - 1);
