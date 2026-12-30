@@ -1,0 +1,10 @@
+{
+  "format": "popmenu-actions",
+  "schemaVersion": 1,
+  "name": "豆瓣搜尋",
+  "actions": [
+    { "type": "search", "name": "豆瓣搜尋", "urlTemplate": "https://www.douban.com/search?q={text}" },
+    { "type": "search", "name": "豆瓣電影搜尋", "urlTemplate": "https://search.douban.com/movie/subject_search?search_text={text}" },
+    { "type": "search", "name": "豆瓣讀書搜尋", "urlTemplate": "https://search.douban.com/book/subject_search?search_text={text}" }
+  ]
+}

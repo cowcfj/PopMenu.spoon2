@@ -43,12 +43,104 @@ test("settings: shortcut outputs round trip and unknown modes never opt into cop
         { id: "2", name: "Copy", output: "copy" }, { id: " 3 ", name: " Show ", output: "preview", extra: true },
         { id: "3", name: "Duplicate" }, { id: "4", name: "Run", output: "ignore" },
         { id: "5", name: "Future", output: "unknown" }, { id: "6", name: "Invalid", output: null }] });
-    assert.deepEqual(saved.enabledShortcuts, [
-        { id: "1", name: "Old" }, { id: "2", name: "Copy" }, { id: "3", name: "Show", output: "preview" },
-        { id: "4", name: "Run", output: "ignore" }, { id: "5", name: "Future", output: "ignore" },
-        { id: "6", name: "Invalid", output: "ignore" },
+    assert.deepEqual(saved.customActions.map(a => [a.shortcutId, a.shortcutName, a.output]), [
+        ["1", "Old", "copy"], ["2", "Copy", "copy"], ["3", "Show", "preview"],
+        ["4", "Run", "ignore"], ["5", "Future", "ignore"], ["6", "Invalid", "ignore"],
     ]);
-    assert.deepEqual(roundTrip(saved).enabledShortcuts, saved.enabledShortcuts);
+    assert.equal(saved.customActions[1].name, "Copy (2)");
+    assert.deepEqual(roundTrip(saved).customActions, saved.customActions);
+});
+
+const defaultIds = ["openlink", "openmail", "revealfile", "search", "copy", "cut", "copy_markdown", "paste", "paste_plain",
+    "dictionary", "zh_convert", "case_convert", "word_count"];
+
+test("settings: retiring built-in translations preserves imported actions, shortcuts and remaining pins", t => {
+    const load = settingsRoundTrip(t);
+    const customActions = [
+        { id: "custom:1", type: "app", name: "PDF", operation: "easydict.query", prepare: ["trim"] },
+        { id: "custom:2", type: "shortcut", name: "Translate", shortcutName: "Bob", shortcutId: "local", output: "ignore" },
+    ];
+    const old = { customActions, actionOrder: ["bob", "custom:2", "copy", "easydict", "custom:1"],
+        actionEnabled: { bob: false, easydict: true, "custom:1": false, "custom:2": true },
+        pinnedActionIds: ["easydict", "custom:1", "bob", "copy", "custom:2"] };
+    const saved = load(old);
+    assert.deepEqual(saved.customActions, customActions);
+    assert.deepEqual(saved.pinnedActionIds, ["custom:1", "copy", "custom:2"]);
+    assert.deepEqual(saved.actionOrder, ["custom:2", "copy", "custom:1", ...defaultIds.filter(id => id !== "copy")]);
+    assert.equal(saved.actionEnabled["custom:1"], false);
+    assert.equal(saved.actionEnabled["custom:2"], true);
+    for (const id of ["bob", "easydict"]) assert.ok(!Object.hasOwn(saved.actionEnabled, id));
+    assert.deepEqual(load(saved).customActions, customActions);
+    assert.deepEqual(load({ actionOrder: ["bob", "easydict"] }).customActions, []);
+});
+
+const doubanTemplates = ["https://www.douban.com/search?q={text}",
+    "https://search.douban.com/movie/subject_search?search_text={text}",
+    "https://search.douban.com/book/subject_search?search_text={text}"];
+
+test("C1: old douban ids migrate once, preserving order, pins and disabled states", t => {
+    const load = settingsRoundTrip(t);
+    assert.deepEqual(load({}).actionOrder, defaultIds);
+    const site = { id: "custom:2", name: "豆瓣搜尋", urlTemplate: doubanTemplates[0] };
+    const old = { language: "zh-Hant", actionOrder: ["douban_book", "copy", "douban", "douban_movie"],
+        actionEnabled: { douban: false, douban_movie: true }, pinnedActionIds: ["douban_movie", "copy"], customSearches: [site] };
+    const saved = load(old);
+    const [original, main, film, book] = saved.customActions;
+    assert.deepEqual(original, { ...site, type: "search" });
+    assert.deepEqual([main.name, film.name, book.name], ["豆瓣搜尋 (2)", "豆瓣電影搜尋", "豆瓣讀書搜尋"]);
+    assert.deepEqual([main, film, book].map(a => a.urlTemplate), doubanTemplates);
+    assert.deepEqual(saved.actionOrder.slice(0, 4), [book.id, "copy", main.id, film.id]);
+    assert.deepEqual(saved.pinnedActionIds, [film.id, "copy"]);
+    assert.deepEqual([main, film, book].map(a => saved.actionEnabled[a.id]), [false, true, false]);
+    assert.ok(!Object.keys(saved.actionEnabled).some(id => id.startsWith("douban")));
+    assert.deepEqual(load(saved).customActions, saved.customActions);
+    assert.deepEqual(load({ ...saved, customActions: [original] }).customActions, [original]);
+    assert.equal(load({ pinnedActionIds: ["douban_book"] }).customActions[0].name, "Douban Book");
+    assert.equal(load({ actionEnabled: { douban_movie: false } }).customActions.length, 1);
+});
+
+test("C1: migrated search uses the original URL with a single encoding", t => {
+    const env = startSpoon(t, { actionOrder: ["douban"], pinnedActionIds: ["douban"] });
+    const item = env.popup(" C++ & JS ")[0];
+    assert.equal(item.title, "Douban Search");
+    item.fn();
+    assert.deepEqual(env.openedURLs, ["https://www.douban.com/search?q=C%2B%2B%20%26%20JS"]);
+});
+
+test("A3: shortcut group expands in place and migration works offline", t => {
+    const load = settingsRoundTrip(t);
+    const pins = ["shortcuts", ...defaultIds.slice(0, 9)];
+    const name = "星".repeat(51);
+    const saved = load({ actionOrder: ["copy", "shortcuts", "cut"], actionEnabled: { shortcuts: false },
+        customSearches: [search], pinnedActionIds: pins, enabledShortcuts: [null, { id: "", name }, { id: "A", name },
+            { id: "A", name: "duplicate" }, { id: "B", name, output: "preview" }] });
+    const [, a, b] = saved.customActions;
+    assert.deepEqual([a.shortcutId, b.shortcutId], ["A", "B"]);
+    assert.equal(a.shortcutName, name);
+    assert.notEqual(a.name, b.name);
+    assert.ok([a,b].every(x => [...x.name].length <= 40));
+    assert.deepEqual(saved.actionOrder.slice(0, 4), ["copy", a.id, b.id, "cut"]);
+    assert.deepEqual(saved.pinnedActionIds, [a.id, ...pins.slice(1, 8)]);
+    assert.deepEqual([a.output, b.output], ["copy", "preview"]);
+    assert.deepEqual([a,b].map(x => saved.actionEnabled[x.id]), [false, false]);
+    assert.ok(!("shortcuts" in saved.actionEnabled) && !("enabledShortcuts" in saved));
+    assert.deepEqual(load(saved).customActions, saved.customActions);
+    assert.deepEqual(load({ ...saved, enabledShortcuts: [{ id: "A", name }] }).customActions, saved.customActions);
+    assert.deepEqual(load({ enabledShortcuts: [], pinnedActionIds: ["shortcuts"] }).pinnedActionIds, []);
+});
+
+test("A3: successful first save explains migration only once", t => {
+    const env = startSpoon(t, { enabledShortcuts: [{ id: "a", name: "Example" }] });
+    const notices = () => env.notifications.filter(s => /Actions & Order/.test(s));
+    assert.equal(notices().length, 0);
+    const save = hs.userdefaults.set;
+    hs.userdefaults.set = () => false;
+    env.spoon.toggleEnabled();
+    assert.equal(notices().length, 0);
+    hs.userdefaults.set = save;
+    env.spoon.toggleEnabled();
+    env.spoon.toggleEnabled();
+    assert.equal(notices().length, 1);
 });
 
 const search = { id: "custom:1", name: "GitHub Code", urlTemplate: "https://github.com/search?q={text}&type=code" };
@@ -86,7 +178,7 @@ test("settings: retired actions disappear without reordering other actions or pi
     assert.equal(saved.actionEnabled.cut, false);
     assert.deepEqual(saved.pinnedActionIds, ["cut"]);
     for (const settings of [saved, reload(saved), reload({})]) {
-        assert.equal(settings.actionOrder.length, 19);
+        assert.deepEqual([...settings.actionOrder].sort(), [...defaultIds].sort());
         for (const id of ["hex_rgb", "unix_local"]) {
             assert.ok(!settings.actionOrder.includes(id));
             assert.ok(!Object.hasOwn(settings.actionEnabled, id));
@@ -94,28 +186,60 @@ test("settings: retired actions disappear without reordering other actions or pi
     }
 });
 
+test("A1: search survives migration twice", t => {
+    const roundTrip = settingsRoundTrip(t);
+    const saved = roundTrip({ customSearches: [search], actionEnabled: { [search.id]: false },
+        actionOrder: [search.id, "copy", search.id], pinnedActionIds: [search.id] });
+    assert.deepEqual(saved.customActions, [{ ...search, type: "search" }]);
+    for (const settings of [saved, roundTrip(saved)]) {
+        assert.deepEqual(settings.customActions, saved.customActions);
+        assert.ok(!Object.hasOwn(settings, "customSearches"));
+        assert.equal(settings.actionEnabled[search.id], false);
+        assert.equal(settings.actionOrder[0], search.id);
+        assert.equal(new Set(settings.actionOrder).size, settings.actionOrder.length);
+        assert.deepEqual(settings.pinnedActionIds, [search.id]);
+    }
+});
+
+test("A1: an explicit customActions field never revives old searches", t => {
+    const roundTrip = settingsRoundTrip(t);
+    for (const customActions of [[], null, {}, [search]]) {
+        const saved = roundTrip({ customActions, customSearches: [search] });
+        assert.deepEqual(saved.customActions, []);
+        assert.ok(!Object.hasOwn(saved, "customSearches"));
+    }
+    const valid = { ...search, type: "search", id: "custom:8" };
+    const saved = roundTrip({ customActions: [null, { ...search, type: "unknown" }, valid], customSearches: [search] });
+    assert.deepEqual(saved.customActions, [valid]);
+    assert.ok(!saved.actionOrder.includes(search.id));
+});
+
 test("settings: custom search and pins round trip with only valid references", (t) => {
     const roundTrip = settingsRoundTrip(t);
     const legacy = roundTrip({ searchEngineURL: "https://example.org?q=" });
-    assert.equal(legacy.actionOrder.length, 19);
-    assert.deepEqual(legacy.customSearches, []);
+    assert.deepEqual(legacy.actionOrder, defaultIds);
+    assert.deepEqual(legacy.customActions, []);
     assert.deepEqual(legacy.pinnedActionIds, []);
     const other = { ...search, id: "custom:8", name: "Docs" };
-    const saved = roundTrip({ ...legacy,
+    const saved = roundTrip({ searchEngineURL: legacy.searchEngineURL,
         customSearches: [null, { ...search, id: "copy" }, { ...search, name: " GitHub Code ", extra: 1 },
             { ...search, name: "Duplicate ID" }, ...["github code", "COPY", "複製", "-", "", 3, "a\nb", "😀".repeat(41)].map(name => ({ ...other, name })),
             ...["custom:0", "custom:01", "custom:9007199254740992", 5].map(id => ({ ...other, id })), { ...other, urlTemplate: "invalid" }, other],
         actionEnabled: { "custom:1": false, "custom:2": true }, actionOrder: ["custom:1", "copy", "custom:1", "custom:2"],
         pinnedActionIds: ["custom:1", "copy", "custom:1", "custom:2", null, "cut", "openlink", "paste", "search", "bob", "openmail", "dictionary", "word_count", "shortcuts"],
     });
-    assert.deepEqual(saved.customSearches, [search, other]);
+    assert.deepEqual(saved.customActions, [search, other].map(item => ({ ...item, type: "search" })));
     assert.deepEqual(saved.actionOrder.slice(0, 3), ["custom:1", "copy", "openlink"]);
     assert.deepEqual(saved.actionOrder.slice(-1), ["custom:8"]);
-    assert.equal(saved.actionOrder.length, legacy.actionOrder.length + saved.customSearches.length);
+    assert.equal(saved.actionOrder.length, legacy.actionOrder.length + saved.customActions.length);
     assert.equal(saved.actionEnabled[search.id], false);
     assert.equal(saved.actionEnabled[other.id], true);
     assert.equal(saved.actionEnabled["custom:2"], undefined);
-    assert.deepEqual(saved.pinnedActionIds, [search.id, "copy", "cut", "openlink", "paste", "search", "bob", "openmail", "dictionary", "word_count"]);
+    assert.deepEqual(saved.pinnedActionIds, [search.id, "copy", "cut", "openlink", "paste", "search", "openmail", "dictionary"]);
+    for (const id of ["dictionary", "word_count"]) {
+        assert.ok(saved.actionOrder.includes(id));
+        assert.equal(saved.actionEnabled[id], legacy.actionEnabled[id]);
+    }
     assert.equal(saved.searchEngineURL, "https://example.org?q=");
     assert.deepEqual(roundTrip(saved), { ...saved, enabled: !saved.enabled });
 });
@@ -367,11 +491,11 @@ test("quick toggle: custom actions share enabled state without reordering pins",
     assert.equal(env.popup("abc")[0].title, search.name);
 });
 
-test("menu: pin the whole Shortcuts menu and keep all-disabled fallback", (t) => {
+test("A3: migrate the group pin to its first shortcut and keep all-disabled fallback", (t) => {
     const env = startSpoon(t, { pinnedActionIds: ["shortcuts"], enabledShortcuts: [{ id: "one", name: "Example" }] });
     const items = env.popup("test");
-    assert.equal(items[0].title, "macOS Shortcuts");
-    assert.equal(items[0].menu[0].title, "Example");
+    assert.equal(items[0].title, "Example");
+    assert.equal(items[0].menu, undefined);
     for (const item of env.quickActions()) if (item.checked) item.fn();
     assert.deepEqual(env.popup("abc").map(item => item.title), ["(All actions are disabled)", "-", "Preferences…"]);
 });
@@ -390,7 +514,7 @@ test("smart: upgrade keeps all actions disabled and preserves custom search name
     const actionOrder = legacy.actionOrder.filter(id => id !== "hex_rgb" && id !== "unix_local");
     const actionEnabled = Object.fromEntries(actionOrder.map(id => [id, false]));
     const next = roundTrip({ ...legacy, actionOrder, actionEnabled, customSearches });
-    assert.deepEqual(next.customSearches, customSearches);
+    assert.deepEqual(next.customActions, customSearches.map(item => ({ ...item, type: "search" })));
     assert.deepEqual(next.actionOrder, actionOrder);
     assert.deepEqual(next.actionEnabled, actionEnabled);
     assert.deepEqual(next.pinnedActionIds, ["custom:2", "copy"]);
@@ -455,7 +579,7 @@ test("compact menu: pins, context and More expose the same actions as full, exac
     const env = startSpoon(t, { ...settings, menuMode: "compact" });
     const items = env.popup(text);
     assert.deepEqual(items.map(item => item.title), ["Copy", "Open Link: example.org", "-", "More Actions",
-        "Chinese Converter", "Change Case", "macOS Shortcuts", "-", "Preferences…"]);
+        "Chinese Converter", "Change Case", "-", "Preferences…"]);
     assert.deepEqual(menuLeaves(items).sort(), full.sort());
     assert.equal(items[3].menu.some(item => item.menu), false);
     assert.deepEqual(env.openedURLs, []);
@@ -478,7 +602,7 @@ for (const pins of [[], ["shortcuts", "openlink"]]) {
             actionOrder: ["zh_convert", "copy", "cut", "paste", "paste_plain"], actionEnabled: { cut: false } });
         const menu = env.popup("plain");
         assert.deepEqual(menu.slice(0, 5).map(item => item.title), ["Copy", "Paste", "Paste as Plain Text", "-", "More Actions"]);
-        assert.ok(!menu.some(item => item.title === "macOS Shortcuts"));
+        assert.ok(!menu.some(item => item.title === "Demo"));
         for (const item of env.quickActions()) if (item.checked && item.title !== "Open Link") item.fn();
         assert.deepEqual(env.popup("plain").map(item => item.title), ["(No applicable actions)", "-", "Preferences…"]);
         assert.deepEqual(env.popup("example.org").map(item => item.title), ["Open Link: example.org", "-", "Preferences…"]);
@@ -487,8 +611,191 @@ for (const pins of [[], ["shortcuts", "openlink"]]) {
     });
 }
 
-function shortcutEnv(t, output = "copy") {
-    const env = startSpoon(t, { enabledShortcuts: [{ id: "test", name: "Demo", output }] });
+for (const menuMode of ["full", "compact"]) {
+    test(`A3: ${menuMode} standalone shortcuts toggle independently and run by ID`, t => {
+        const env = startSpoon(t, { menuMode, useClipboardFallback: false, enabledShortcuts: [{ id: "a", name: "Note" }, { id: "b", name: "Note" }] });
+        const leaves = text => menuLeaves(env.popup(text)).map(([name]) => name).filter(name => name.startsWith("Note"));
+        assert.deepEqual(leaves("abc"), ["Note", "Note (2)"]);
+        env.quickActions().find(a => a.title === "Note").fn();
+        assert.deepEqual(leaves("abc"), ["Note (2)"]);
+        const calls = [];
+        hs.osascript = { applescript: script => { calls.push(script); return new Promise(() => {}); } };
+        const popup = env.popups.at(-1);
+        (popup.find(a => a.title === "More Actions")?.menu || popup).find(a => a.title === "Note (2)").fn();
+        assert.match(calls[0], /whose id is "b"/);
+        assert.deepEqual(leaves(""), []);
+    });
+}
+
+function appEnv(t, prepare = ["removeLineBreaks", "normalizeWhitespace", "trim"]) {
+    const env = startSpoon(t, { useClipboardFallback: false, customActions: [
+        { id: "custom:1", type: "app", name: "Clean E", operation: "easydict.query", prepare },
+        { id: "custom:2", type: "app", name: "Clean B", operation: "bob.translate", prepare },
+    ] });
+    env.launches = [];
+    env.queries = [];
+    env.tasks = [];
+    env.scripts = [];
+    hs.application.pathForBundleID = id => `/Applications/${id}.app`;
+    hs.application.matchingBundleID = () => ({ isRunning: !env.cold });
+    hs.application.launchOrFocus = async id => { env.launches.push(id); return true; };
+    hs.urlevent.openURLWithBundle = (url, id) => { env.queries.push([url, id]); return true; };
+    hs.osascript = { applescript: async script => { env.scripts.push(script); return { success: true }; } };
+    hs.task = { builder: path => ({
+        withArgs(...args) { this.args = args; return this; },
+        withInput(text) { this.text = text; return this; },
+        async run() {
+            env.tasks.push({ path, args: this.args, text: this.text });
+            if (env.denied) throw new Error(`-1743: ${this.text}`);
+            return { exitCode: 0 };
+        },
+    }) };
+    env.tick = async ms => {
+        env.advance(ms);
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    env.click = async (name, text) => {
+        const item = env.popup(text).find(entry => entry.title === name);
+        assert.ok(item, `Missing menu item: ${name}`);
+        item.fn();
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    return env;
+}
+
+const appInput = '  香港\nTravel    "C++" & 100% #?=  ';
+const easydictID = "com.izual.Easydict";
+
+test("app: the menu identifies the actual recipient even when the name suggests another app", t => {
+    const env = startSpoon(t, { customActions: [
+        { id: "custom:1", name: "Ask Bob", type: "app", operation: "easydict.query", prepare: ["trim"] },
+    ] });
+    assert.ok(env.popup("hello").some(item => item.title === "Easydict · Ask Bob"));
+});
+
+test("app: warm Easydict receives one encoded query only after clicking, with no clipboard or shortcut", async t => {
+    const env = appEnv(t);
+    const menu = env.popup(appInput);
+    assert.ok(!menu.some(entry => ["B", "E"].includes(entry.shortcut)));
+    assert.ok(!env.quickActions().some(entry => ["Bob Translate", "Easydict Translate"].includes(entry.title)));
+    assert.deepEqual(env.queries, []);
+    await env.click("Easydict · Clean E", appInput);
+    assert.deepEqual(env.queries, [["easydict://query?text=%E9%A6%99%E6%B8%AF%20Travel%20%22C%2B%2B%22%20%26%20100%25%20%23%3F%3D", easydictID]]);
+    assert.deepEqual([...env.launches, ...env.openedURLs, ...env.tasks, ...env.scripts], []);
+    assert.equal(env.board.changeCount, 0);
+});
+
+test("app: Bob reads only prepared data from stdin, never from script source or arguments", async t => {
+    const env = appEnv(t, ["trim"]);
+    await env.click("Bob · Clean B", appInput);
+    await env.click("Bob · Clean B", '  second\\text "引號"  ');
+    assert.deepEqual(env.tasks.map(task => task.text), ['香港\nTravel    "C++" & 100% #?=', 'second\\text "引號"']);
+    assert.equal(env.tasks[0].path, "/usr/bin/osascript");
+    assert.deepEqual(env.tasks[0].args, env.tasks[1].args);
+    assert.match(env.tasks[0].args.join(" "), /tell application id "com\.hezongyidev\.Bob"[\s\S]*translate/);
+    assert.deepEqual([...env.scripts, ...env.queries, ...env.openedURLs], []);
+    assert.equal(env.board.changeCount, 0);
+});
+
+test("app: plain translation preserves line breaks, spacing and symbols without quick keys", async t => {
+    const env = appEnv(t, []);
+    await env.click("Bob · Clean B", appInput);
+    await env.click("Easydict · Clean E", appInput);
+    assert.deepEqual(env.tasks.map(task => task.text), [appInput]);
+    assert.deepEqual(env.queries, [["easydict://query?text=" + encodeURIComponent(appInput), easydictID]]);
+    assert.ok(!env.popups.at(-1).some(entry => ["B", "E"].includes(entry.shortcut)));
+    assert.equal(env.board.changeCount, 0);
+});
+
+test("app: empty prepared text never starts an app", async t => {
+    const env = appEnv(t);
+    env.cold = true;
+    // U+0085 survives JS trim, but removeLineBreaks removes it.
+    for (const name of ["Bob · Clean B", "Easydict · Clean E"]) await env.click(name, " \u0085 ");
+    await env.tick(1000);
+    assert.deepEqual([...env.launches, ...env.queries, ...env.openedURLs, ...env.tasks, ...env.scripts], []);
+});
+
+test("app: missing targets prompt for installation without launching or falling back", async t => {
+    const env = appEnv(t);
+    hs.application.pathForBundleID = () => null;
+    hs.application.matchingBundleID = () => null;
+    for (const name of ["Bob · Clean B", "Easydict · Clean E"]) await env.click(name, appInput);
+    assert.match(env.notifications[0], /install.*Bob/i);
+    assert.match(env.notifications[1], /install.*Easydict/i);
+    assert.deepEqual([...env.launches, ...env.queries, ...env.openedURLs, ...env.tasks, ...env.scripts], []);
+});
+
+test("app: failures never retry through a generic handler or expose text or raw errors", async t => {
+    const env = appEnv(t);
+    const logs = t.mock.method(console, "log", noop);
+    env.denied = true;
+    await env.click("Bob · Clean B", "private-data");
+    assert.equal(env.tasks.length, 1);
+    assert.match(env.notifications.at(-1), /Automation/);
+    for (const handler of [undefined, () => false, url => { throw new Error(url); }]) {
+        hs.urlevent.openURLWithBundle = handler;
+        await env.click("Easydict · Clean E", "private-data");
+        assert.match(env.notifications.at(-1), /Easydict/);
+    }
+    assert.equal(env.notifications.length, 4);
+    assert.deepEqual(env.openedURLs, []);
+    assert.doesNotMatch(JSON.stringify([env.notifications, logs.mock.calls.map(call => call.arguments)]), /private-data|easydict:\/\/|-1743/);
+});
+
+test("app: a late launch failure after stop must not reopen Easydict or show an error", async t => {
+    const env = appEnv(t);
+    env.cold = true;
+    let finish;
+    hs.application.launchOrFocus = () => new Promise(resolve => { finish = resolve; });
+    const fallback = [];
+    hs.task.create = hs.task.runAsync = (...args) => { fallback.push(args); throw new Error("failed"); };
+    await env.click("Easydict · Clean E", "stale");
+    env.spoon.stop();
+    finish(false);
+    await env.tick(1000);
+    assert.deepEqual([...fallback, ...env.notifications, ...env.queries, ...env.openedURLs], []);
+});
+
+test("app: cold Easydict waits 0.8 s after launch and sends once", async t => {
+    const env = appEnv(t);
+    env.cold = true;
+    await env.click("Easydict · Clean E", "  Hello\nworld  ");
+    assert.deepEqual(env.launches, [easydictID]);
+    await env.tick(799);
+    assert.deepEqual(env.queries, []);
+    await env.tick(1);
+    assert.deepEqual(env.queries, [["easydict://query?text=Hello%20world", easydictID]]);
+    await env.tick(1000);
+    assert.equal(env.queries.length, 1);
+});
+
+for (const reason of ["disable and reenable", "delete", "replace settings", "stop", "new query", "another app"]) {
+    test(`app: cold query is retired on ${reason}`, async t => {
+        const env = appEnv(t);
+        env.cold = true;
+        await env.click("Easydict · Clean E", "stale");
+        assert.deepEqual(env.launches, [easydictID]);
+        env.cold = false;
+        if (reason === "disable and reenable") {
+            const toggle = () => env.quickActions().find(entry => entry.title === "Clean E").fn();
+            toggle(); toggle();
+        } else if (reason === "delete") {
+            assert.ok(env.spoon.__test.createLivePreferencesController().removeCustomAction("custom:1").ok);
+        } else if (reason === "replace settings") env.spoon.init();
+        else if (reason === "stop") env.spoon.stop();
+        else if (reason === "new query") await env.click("Easydict · Clean E", "  fresh  ");
+        else await env.click("Bob · Clean B", "a\nb");
+        await env.tick(1000);
+        if (reason === "another app") assert.deepEqual(env.tasks.map(task => task.text), ["a b"]);
+        const expected = reason === "new query" ? "fresh" : null;
+        assert.deepEqual(env.queries, expected ? [["easydict://query?text=" + expected, easydictID]] : []);
+        assert.deepEqual(env.openedURLs, []);
+    });
+}
+
+function shortcutEnv(t, output = "copy", settings = {}) {
+    const env = startSpoon(t, { ...settings, enabledShortcuts: [{ id: "test", name: "Demo", output }] });
     env.calls = [];
     env.windows = [];
     hs.osascript = { applescript: script => new Promise((resolve, reject) => env.calls.push({ script, resolve, reject })) };
@@ -508,9 +815,9 @@ function shortcutEnv(t, output = "copy") {
     } };
     env.run = () => {
         const before = env.calls.length;
-        const item = env.popup("private selection").find(entry => entry.title === "macOS Shortcuts");
+        const item = env.popup("private selection").find(entry => entry.title === "Demo");
         assert.equal(env.calls.length, before);
-        item.menu[0].fn();
+        item.fn();
         return env.calls.at(-1);
     };
     env.finish = async (call, result) => {
@@ -628,7 +935,7 @@ test("shortcut: explicit preview copy during fallback is not captured or restore
 test("shortcut: disabling then reenabling via quick toggle permanently retires the old run", async t => {
     const env = shortcutEnv(t);
     const pending = env.run();
-    const toggle = () => env.quickActions().find(item => item.title === "macOS Shortcuts").fn();
+    const toggle = () => env.quickActions().find(item => item.title === "Demo").fn();
     toggle();
     toggle();
     await env.finish(pending, "stale");
@@ -645,7 +952,7 @@ test("shortcut: late completions cannot overwrite newer work, disabled actions o
     await env.finish(first, "first");
     assert.equal(env.board.readString(), "second");
     const disabled = env.run();
-    const toggle = env.quickActions().find(item => item.title === "macOS Shortcuts");
+    const toggle = env.quickActions().find(item => item.title === "Demo");
     toggle.fn();
     await env.finish(disabled, "disabled");
     toggle.fn();
@@ -986,4 +1293,356 @@ test("restore: a failed temporary write never pastes the previous clipboard", (t
     env.advance(400);
     assert.deepEqual(env.keys, []);
     assert.equal(env.board.changeCount, 0);
+});
+
+const transform = { id: "custom:2", name: "Convert", type: "transform", operation: "uppercase", output: "replace" };
+
+function transformEnv(t, changes = {}, settings = {}) {
+    const env = shortcutEnv(t, "copy", { ...settings, zhConverterEngine: "macos", customActions: [
+        { ...search, type: "search" }, { ...transform, ...changes },
+        { ...transform, id: "custom:3", name: "Permanent", output: "copy" },
+    ] });
+    env.range = { location: 2, length: 3 };
+    env.field = { attributeValue: key => key === "AXSelectedTextRange" ? env.range : env.selection };
+    hs.ax.focusedElement = () => env.field;
+    hs.osascript.javascript = hs.osascript.applescript;
+    env.convert = (text = "abc") => env.popup(text).find(item => item.title === "Convert").fn();
+    return env;
+}
+
+test("A2: transform examples", async t => {
+    const env = transformEnv(t);
+    const { transformText } = env.spoon.__test;
+    assert.equal(await transformText("urlEncode", "香港 Travel"), "%E9%A6%99%E6%B8%AF%20Travel");
+    assert.equal(await transformText("urlDecode", "C%2B%2B+A"), "C+++A");
+    assert.equal(await transformText("urlDecode", "%252B"), "%2B");
+    await assert.rejects(transformText("urlDecode", "%E9%ZZ"));
+    await assert.rejects(transformText("urlEncode", "\ud800"));
+    await assert.rejects(transformText("toString", "abc"));
+    assert.equal(await transformText("removeLineBreaks", "中\r\n文\nPDF\n複製"), "中文 PDF 複製");
+    assert.equal(await transformText("removeLineBreaks", "Hello\nworld"), "Hello world");
+    assert.equal(await transformText("removeLineBreaks", "\n中 \r 文\u2028\t，A\u2029B\n!\n"), "中文，A B!");
+    assert.equal(await transformText("normalizeWhitespace", "a  b\nc\t  d\r\n\n e"), "a b\nc d\r\n\n e");
+    assert.equal(await transformText("uppercase", "Hello"), "HELLO");
+    assert.equal(await transformText("lowercase", "Hello"), "hello");
+    assert.equal(await transformText("capitalize", "aBC-dEF"), "Abc-Def");
+    assert.equal(await transformText("trim", "\tHello \n"), "Hello");
+    for (const [operation, result, reverse] of [["toTraditional", "繁體", false], ["toSimplified", "简体", true]]) {
+        const pending = transformText(operation, "中文字");
+        const call = env.calls.at(-1);
+        assert.ok(call.script.includes(`"Simplified-Traditional", ${reverse}`));
+        await env.finish(call, result);
+        assert.equal(await pending, result);
+    }
+});
+
+test("A2: unsafe replacement only previews", async t => {
+    const env = transformEnv(t);
+    const field = env.field;
+    for (const change of [() => { env.field = { ...field }; }, () => { env.range.location++; },
+        () => { env.selection = "xyz"; }, () => { hs.permissions.checkEventPosting = () => false; },
+        () => { hs.permissions.checkAccessibility = () => false; }, () => { env.range = null; },
+        () => { env.activate({ pid: 102, bundleID: "test.B", isRunning: true }); }]) {
+        hs.permissions.checkAccessibility = hs.permissions.checkEventPosting = () => true;
+        env.field = field;
+        env.range = { location: 2, length: 3 };
+        const pending = env.convert();
+        change();
+        await pending;
+        env.advance(500);
+        assert.deepEqual(env.keys, []);
+        assert.equal(env.board.changeCount, 0);
+        assert.equal(env.windows.at(-1).destroyed, undefined);
+        assert.ok(env.windows.at(-1).labels.includes("ABC"));
+    }
+});
+
+test("A2: guarded replacement verifies ownership after temporary write, restores rich contents", async t => {
+    const env = transformEnv(t);
+    const original = env.board.readItems();
+    await env.convert();
+    assert.equal(env.board.readString(), "ABC");
+    env.advance(500);
+    assert.deepEqual(env.keys, [[["cmd"], "v", "test.A"]]);
+    assert.deepEqual(env.board.items, original);
+    assert.deepEqual(env.windows, []);
+});
+
+for (const risk of ["field", "range", "text", "permission", "app", "same copy", "throw", "disable", "stop"]) {
+    test(`A2: cancel delayed paste on ${risk}`, async t => {
+        const env = transformEnv(t);
+        await env.convert();
+        assert.equal(env.board.readString(), "ABC");
+        if (risk === "field") env.field = { ...env.field };
+        if (risk === "range") env.range.location++;
+        if (risk === "text") env.selection = "xyz";
+        if (risk === "permission") hs.permissions.checkEventPosting = () => false;
+        if (risk === "app") env.activate({ pid: 102, bundleID: "test.B", isRunning: true });
+        if (risk === "same copy") env.board.writeString("ABC");
+        if (risk === "throw") hs.eventtap.keyStroke = () => { throw Error("private"); };
+        if (risk === "stop") env.spoon.stop();
+        if (risk === "disable") for (let i = 0; i < 2; i++) env.quickActions().find(a => a.title === "Convert").fn();
+        env.advance(500);
+        assert.deepEqual(env.keys, []);
+        assert.equal(env.board.readString(), risk === "same copy" ? "ABC" : "original");
+        assert.equal(env.windows.length, ["disable", "stop"].includes(risk) ? 0 : 1);
+    });
+}
+
+test("A2: stale run is discarded", async t => {
+    const env = transformEnv(t, { operation: "toTraditional" });
+    env.convert();
+    const pending = env.calls.at(-1);
+    for (let i = 0; i < 2; i++) env.quickActions().find(a => a.title === "Convert").fn();
+    await env.finish(pending, "private");
+    assert.deepEqual(env.windows, []);
+    assert.deepEqual(env.keys, []);
+    assert.equal(env.board.changeCount, 0);
+});
+
+test("A2: intent distinguishes a new command from a new selection", async t => {
+    const env = transformEnv(t, { operation: "toTraditional", output: "copy" });
+    env.convert();
+    const first = env.calls.at(-1);
+    env.popup("different").find(a => a.title === search.name).fn();
+    env.quickActions().find(a => a.title === "Permanent").fn();
+    await env.finish(first, "kept");
+    assert.equal(env.board.readString(), "kept");
+    env.convert();
+    const second = env.calls.at(-1);
+    const shortcut = env.run();
+    env.convert();
+    await env.finish(second, "stale");
+    await env.finish(shortcut, "also stale");
+    assert.equal(env.board.readString(), "kept");
+    assert.deepEqual(env.windows, []);
+    env.board.writeString("kept");
+    await env.finish(env.calls.at(-1), "not copied");
+    assert.equal(env.board.readString(), "kept");
+    assert.ok(env.windows[0].labels.includes("not copied"));
+});
+
+test("A2: subsequent command cancels delayed replacement without undoing permanent copy", async t => {
+    const env = transformEnv(t);
+    const menu = env.popup("abc");
+    await menu.find(a => a.title === "Convert").fn();
+    await menu.find(a => a.title === "Permanent").fn();
+    env.advance(500);
+    assert.equal(env.board.readString(), "ABC");
+    assert.deepEqual(env.keys, []);
+    assert.deepEqual(env.windows, []);
+});
+
+test("A2: unprovable range or failed write only previews and explicit copy keeps full result", async t => {
+    const env = transformEnv(t);
+    env.range = null;
+    await env.convert("a".repeat(300));
+    assert.equal(env.windows[0].labels.at(-1), "A".repeat(240) + "…");
+    env.windows[0].buttons["Copy Full Text"]();
+    assert.equal(env.board.readString(), "A".repeat(300));
+    env.range = { location: 0, length: 3 };
+    env.board.writeString = () => false;
+    await env.convert();
+    assert.equal(env.windows.length, 2);
+    env.advance(500);
+    assert.deepEqual(env.keys, []);
+    assert.equal(env.board.changeCount, 1);
+});
+
+test("A2: malformed decode and whitespace-only results leave clipboard and selection alone", async t => {
+    const env = transformEnv(t, { operation: "urlDecode", output: "copy" });
+    await env.convert("%E9%ZZ");
+    await env.convert("%20");
+    assert.deepEqual(env.keys, []);
+    assert.deepEqual(env.windows, []);
+    assert.equal(env.board.changeCount, 0);
+    assert.equal(env.openedURLs.length, 0);
+    assert.ok(env.notifications.length > 0);
+});
+
+test("A2: a new identical copy during the final pasteboard read prevents Cmd+V", async t => {
+    const env = transformEnv(t);
+    await env.convert();
+    const read = env.board.readString;
+    env.board.readString = () => {
+        env.board.writeString("ABC");
+        return read();
+    };
+    env.advance(500);
+    assert.deepEqual(env.keys, []);
+    assert.equal(read(), "ABC");
+    assert.equal(env.windows.length, 1);
+});
+
+test("A2: failed Chinese conversion is private and built-in Chinese copy remains available", async t => {
+    const env = transformEnv(t, { operation: "toSimplified" });
+    const pending = env.convert();
+    env.calls.at(-1).resolve({ success: false, raw: "private error" });
+    await pending;
+    assert.equal(env.board.changeCount, 0);
+    assert.deepEqual(env.keys, []);
+    assert.deepEqual(env.windows, []);
+    assert.equal(env.notifications.at(-1), "Text conversion failed");
+    const builtIn = env.popup("abc").find(a => a.title === "Chinese Converter");
+    builtIn.menu.find(a => a.title === "To Traditional & Copy").fn();
+    await env.finish(env.calls.at(-1), "繁體");
+    assert.equal(env.board.readString(), "繁體");
+});
+
+for (const newer of ["ABC", "newer"]) {
+    test(`A2: copy of ${newer} before the post-write count forbids paste and restore`, async t => {
+        const env = transformEnv(t);
+        const write = env.board.writeString;
+        env.board.writeString = text => {
+            const result = write(text);
+            write(newer);
+            return result;
+        };
+        await env.convert();
+        env.advance(500);
+        assert.deepEqual({ keys: env.keys, text: env.board.readString(), count: env.board.changeCount },
+            { keys: [], text: newer, count: 2 });
+        assert.equal(env.windows.length, 1);
+        assert.ok(env.windows[0].labels.includes("ABC"));
+    });
+}
+
+for (const first of ["custom", "built-in"]) {
+    test(`A2: overlapping temporary writes (${first} first) preserve the original clipboard`, async t => {
+        const env = transformEnv(t);
+        const original = env.board.readItems();
+        const menu = env.popup("abc");
+        const chinese = menu.find(item => item.title === "Chinese Converter");
+        chinese.menu.find(item => item.title === "To Traditional (Replace)").fn();
+        const finishBuiltIn = () => env.finish(env.calls.at(-1), "繁體");
+        const custom = menu.find(item => item.title === "Convert");
+        if (first === "custom") {
+            await custom.fn();
+            assert.equal(env.board.readString(), "ABC");
+            env.advance(20);
+            await finishBuiltIn();
+        } else {
+            await finishBuiltIn();
+            assert.equal(env.board.readString(), "繁體");
+            env.advance(20);
+            await custom.fn();
+        }
+        env.advance(500);
+        assert.deepEqual(env.board.items, original);
+        assert.deepEqual(env.keys, [[["cmd"], "v", "test.A"]]);
+        assert.equal(env.windows.length, 1);
+        assert.ok(env.windows[0].labels.includes("ABC"));
+        await env.convert();
+        env.advance(500);
+        assert.equal(env.keys.length, 2);
+        assert.deepEqual(env.board.items, original);
+    });
+}
+
+for (const output of ["copy", "replace"]) {
+    test(`A2: ordinary Paste keeps the requested text during ${output}`, async t => {
+        const env = transformEnv(t, { operation: "toTraditional", output }, { useClipboardFallback: false });
+        const pasted = [];
+        hs.eventtap.keyStroke = (mods, key) => pasted.push([mods, key, env.board.readString()]);
+        env.board.writeString("A");
+        env.convert();
+        env.popup("").find(item => item.shortcut === "V").fn();
+        env.advance(20);
+        if (output === "replace") env.selection = "abc";
+        await env.finish(env.calls.at(-1), "B");
+        env.advance(500);
+        assert.deepEqual(pasted, [[["cmd"], "v", "A"]]);
+        assert.ok(env.windows[0].labels.includes("B"));
+        assert.equal(env.board.changeCount, 1);
+        await env.popup("xyz").find(item => item.title === "Permanent").fn();
+        assert.equal(env.board.readString(), "XYZ");
+    });
+}
+
+test("A2: a failed Paste does not release a second pending Paste or block later copies", async t => {
+    const env = transformEnv(t, { operation: "toTraditional", output: "copy" });
+    env.convert();
+    const paste = env.popups.at(-1).find(item => item.shortcut === "V");
+    let sent = 0;
+    hs.eventtap.keyStroke = () => { if (!sent++) throw Error("unavailable"); };
+    paste.fn();
+    env.advance(30);
+    paste.fn();
+    env.advance(50);
+    await env.finish(env.calls.at(-1), "B");
+    assert.equal(env.board.readString(), "original");
+    env.advance(100);
+    assert.equal(sent, 2);
+    await env.popup("xyz").find(item => item.title === "Permanent").fn();
+    assert.equal(env.board.readString(), "XYZ");
+});
+
+test("A2: automatic copy previews while a built-in paste is pending", async t => {
+    const env = transformEnv(t);
+    const original = env.board.readItems();
+    const pasted = [];
+    hs.eventtap.keyStroke = (mods, key) => pasted.push([mods, key, env.board.readString()]);
+    const menu = env.popup("xyz");
+    const chinese = menu.find(item => item.title === "Chinese Converter");
+    chinese.menu.find(item => item.title === "To Traditional (Replace)").fn();
+    await env.finish(env.calls.at(-1), "繁體");
+    env.advance(20);
+    await menu.find(item => item.title === "Permanent").fn();
+    env.advance(500);
+    assert.deepEqual(pasted, [[["cmd"], "v", "繁體"]]);
+    assert.deepEqual(env.board.items, original);
+    assert.equal(env.windows.length, 1);
+    assert.ok(env.windows[0].labels.includes("XYZ"));
+});
+
+for (const mixed of [false, true]) {
+    test(`A2: guarded replace preserves ${mixed ? "mixed" : "only"} unsupported clipboard formats`, async t => {
+        const env = transformEnv(t);
+        const original = [{ "com.example.private": "source" }];
+        if (mixed) original[0][textType] = "visible";
+        env.board.items = structuredClone(original);
+        const read = env.board.readItems;
+        env.board.readItems = ({ types } = {}) => types ? read().map(item => Object.fromEntries(
+            Object.entries(item).filter(([type]) => types.includes(type))
+        )).filter(item => Object.keys(item).length) : read();
+        await env.convert();
+        env.advance(500);
+        assert.deepEqual(env.board.items, original);
+        assert.equal(env.board.changeCount, 0);
+        assert.deepEqual(env.keys, []);
+        assert.equal(env.windows.length, 1);
+        assert.ok(env.windows[0].labels.includes("ABC"));
+    });
+}
+
+for (const elapsed of [10, 80]) {
+    test(`A2: Paste never uses a pending replacement as its source at ${elapsed} ms`, async t => {
+        const env = transformEnv(t);
+        const menu = env.popup("abc");
+        const pasted = [];
+        hs.eventtap.keyStroke = () => pasted.push(env.board.readString());
+        await menu.find(item => item.title === "Convert").fn();
+        env.advance(elapsed);
+        assert.equal(env.board.readString(), "ABC");
+        menu.find(item => item.shortcut === "V").fn();
+        env.advance(500);
+        assert.deepEqual(pasted, elapsed < 50 ? ["original"] : ["ABC", "original"]);
+        assert.equal(env.board.readString(), "original");
+    });
+}
+
+test("D2: deleting unrelated actions preserves a pending conversion; deleting its ID retires it", async t => {
+    const env = transformEnv(t, { operation: "toTraditional", output: "copy" });
+    const c = env.spoon.__test.createLivePreferencesController();
+    env.convert();
+    const first = env.calls.at(-1);
+    assert.equal(c.removeCustomActions([search.id, "custom:3"]).ok, true);
+    await env.finish(first, "kept");
+    assert.equal(env.board.readString(), "kept");
+    env.convert();
+    const late = env.calls.at(-1);
+    assert.equal(c.removeCustomAction(transform.id).ok, true);
+    await env.finish(late, "stale");
+    assert.equal(env.board.readString(), "kept");
+    assert.deepEqual(env.windows, []);
 });
