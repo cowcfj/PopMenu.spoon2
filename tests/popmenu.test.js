@@ -299,13 +299,25 @@ test("settings: prefers and normalizes new automatic badge rules", (t) => {
 
 const textType = "public.utf8-plain-text";
 
-function startSpoon(t, settings) {
+function startSpoon(t, settings, imageAPI = {}) {
     const { spoon } = loadSpoon(t, settings);
     const previousPoint = globalThis.HSPoint;
+    const previousImage = globalThis.HSImage;
+    const previousSize = globalThis.HSSize;
     globalThis.HSPoint = class { constructor(x, y) { this.x = x; this.y = y; } };
+    globalThis.HSSize = class { constructor(w, h) { this.w = w; this.h = h; } };
+    globalThis.HSImage = {
+        fromPath: () => null,
+        fromSymbol: () => null,
+        ...imageAPI,
+    };
     t.after(() => {
         if (previousPoint === undefined) delete globalThis.HSPoint;
         else globalThis.HSPoint = previousPoint;
+        if (previousImage === undefined) delete globalThis.HSImage;
+        else globalThis.HSImage = previousImage;
+        if (previousSize === undefined) delete globalThis.HSSize;
+        else globalThis.HSSize = previousSize;
     });
     let changeCount = 0;
     const board = {
@@ -320,6 +332,7 @@ function startSpoon(t, settings) {
     };
     const env = {
         spoon, board,
+        statusBar: null,
         front: { pid: 101, bundleID: "test.A", isRunning: true, isActive: true },
         activate(app, notify = true) {
             env.front.isActive = false;
@@ -393,8 +406,13 @@ function startSpoon(t, settings) {
         urlevent: { openURL(url) { env.openedURLs.push(url); return true; } },
         notify: { show: (title, message) => env.notifications.push(message) },
         permissions: { checkAccessibility: () => true, checkEventPosting: () => true },
-        menubar: { create: () => ({
-            setMenu: fn => { env.statusMenu = fn; }, show: noop, setIcon: noop, setTooltip: noop, destroy: noop,
+        menubar: { create: () => (env.statusBar = {
+            setMenu: fn => { env.statusMenu = fn; },
+            show() { env.statusShown = true; },
+            hide() { env.statusShown = false; },
+            setIcon(icon) { env.statusIcon = icon; },
+            setTooltip(tooltip) { env.statusTooltip = tooltip; },
+            destroy: noop,
             popUpMenu: (items) => env.popups.push(items),
         }) },
         hotkey: { bind: () => ({ disable: noop }) },
@@ -408,6 +426,68 @@ function startSpoon(t, settings) {
     spoon.start();
     return env;
 }
+
+test("menu bar: enabled state uses the A2.1 template logo at 18 pt", (t) => {
+    const imageCalls = [];
+    const logo = { size: null, template: false };
+    const symbols = [];
+    const env = startSpoon(t, {}, {
+        fromPath(path) {
+            imageCalls.push(path);
+            return logo;
+        },
+        fromSymbol(name) {
+            symbols.push(name);
+            return { name };
+        },
+    });
+
+    assert.equal(imageCalls.length, 1);
+    assert.match(imageCalls[0], /PopMenu\.spoon2\/assets\/popmenu-menu-bar\.svg$/);
+    assert.equal(logo.size.w, 18);
+    assert.equal(logo.size.h, 18);
+    assert.equal(logo.template, true);
+    assert.equal(env.statusIcon, logo);
+    assert.equal(env.statusBar.title, "");
+    assert.match(env.statusTooltip, /Enabled/);
+
+    env.statusMenu().find(item => item.title.includes("Enable Selection")).fn();
+    assert.equal(env.statusIcon.name, "pause.circle");
+    assert.match(env.statusTooltip, /Paused/);
+    env.statusMenu().find(item => item.title.includes("Enable Selection")).fn();
+    assert.equal(env.statusIcon, logo);
+    assert.deepEqual(symbols.filter(name => ["pause.circle", "ellipsis.bubble"].includes(name)), ["pause.circle"]);
+});
+
+test("menu bar: hidden state stays hidden and missing logo keeps SF Symbol fallback", (t) => {
+    const env = startSpoon(t, {}, {
+        fromPath: () => null,
+        fromSymbol: (name) => ({ name }),
+    });
+
+    assert.equal(env.statusIcon.name, "ellipsis.bubble");
+    env.statusMenu().find(item => item.title.includes("Enable Selection")).fn();
+    assert.equal(env.statusIcon.name, "pause.circle");
+    assert.match(env.statusTooltip, /Paused/);
+    env.statusMenu().find(item => item.title.includes("Enable Selection")).fn();
+    assert.equal(env.statusIcon.name, "ellipsis.bubble");
+});
+
+test("menu bar: hidden setting hides status item", (t) => {
+    const env = startSpoon(t, { showMenuBarIcon: false });
+    assert.equal(env.statusShown, false);
+});
+
+test("menu bar: missing logo and SF Symbols keep the text fallback", (t) => {
+    const env = startSpoon(t, {}, {
+        fromPath: () => null,
+        fromSymbol: () => null,
+    });
+
+    assert.equal(env.statusBar.title, "≡");
+    env.statusMenu().find(item => item.title.includes("Enable Selection")).fn();
+    assert.equal(env.statusBar.title, "⏸");
+});
 
 for (const menuMode of ["full", "compact"]) for (const [paste, pastePlain, expected] of [
     [true, true, ["P", "V"]],

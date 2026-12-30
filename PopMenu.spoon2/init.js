@@ -719,6 +719,18 @@ function makeSymbolIcon(symbolName, maxSize = 15) {
     }
 }
 
+function makeMenuBarLogoIcon() {
+    try {
+        const img = HSImage.fromPath(`${__dirname}/assets/popmenu-menu-bar.svg`);
+        if (!img) return undefined;
+        img.size = new HSSize(18, 18);
+        img.template = true;
+        return img;
+    } catch (_) {
+        return undefined;
+    }
+}
+
 function makeAppIcon(bundleID, fallbackSymbol, size = 16) {
     try {
         const img = HSImage.fromAppBundle(bundleID, fallbackSymbol || "app");
@@ -3106,7 +3118,9 @@ function refreshStatusBar() {
     }
     state.statusMenuBar.show();
     const isOn = !!state.settings.enabled;
-    const icon = makeSymbolIcon(isOn ? "ellipsis.bubble" : "pause.circle", 17);
+    const icon = isOn
+        ? makeMenuBarLogoIcon() || makeSymbolIcon("ellipsis.bubble", 17)
+        : makeSymbolIcon("pause.circle", 17);
     if (icon) {
         state.statusMenuBar.setIcon(icon);
         state.statusMenuBar.title = "";
