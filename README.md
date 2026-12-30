@@ -16,7 +16,7 @@ A PopClip-style text selection floating menu plugin (`.spoon2`) for **Hammerspoo
 - **Smart Selection Detection**: Reads macOS Accessibility `AXSelectedText` first, and falls back to a brief clipboard polling loop for apps without AX support (every 25 ms, up to 250 ms, restoring the previous clipboard afterward).
 - **Context-Aware Smart Actions**: Automatically shows **Open Link** for URLs, **Send Email** for email addresses, and **Reveal in Finder** for local paths.
 - **[Action Packs](examples/README.md#english)**: Import searches, text transforms and app actions without installing macOS shortcuts.
-- **macOS Shortcuts Support**: Add input shortcuts as individual actions with their own output, order, toggle and pin.
+- **[macOS Shortcuts](examples/README.md#install-a-macos-shortcut)**: Add input shortcuts as individual actions with their own output, order, toggle and pin.
 
 ## Custom Searches and Pinned Actions
 
@@ -90,12 +90,19 @@ Douban is optional on new installations and after a reset. Existing Douban searc
 
 **Upgrading?** Bob and Easydict are no longer built in. The `B` and `E` quick keys have been removed. Upgrades and restores discard the old built-in switches, positions and pins rather than creating custom actions. Upgrading leaves previously imported actions and local shortcuts intact. New installations and resets start without translation actions.
 
-| Install the matching app | Preserve original text | Join lines and clean up spacing |
-| --- | --- | --- |
-| [Bob](https://bobtranslate.com) | [Bob Translate](examples/actions/bob-plain.popmenu.json) | [Clean and translate with Bob](examples/actions/bob-clean.popmenu.json) |
-| [Easydict](https://github.com/tisfeng/Easydict) | [Easydict Translate](examples/actions/easydict-plain.popmenu.json) | [Clean and translate with Easydict](examples/actions/easydict-clean.popmenu.json) |
+Install the matching app, then choose one route. Use an action pack for direct translation or a macOS shortcut to edit the workflow in Shortcuts and connect other apps. Neither requires the other.
 
-Download the raw JSON file. In **Preferences → Custom Actions & Search → Action Packs → Import**, check **Details** for the recipient and steps, then click **Apply**. Both variants can coexist. No macOS shortcut is needed. Only running an action sends your selection to the app, whose settings determine the translation service. Bob may request Automation access on first use.
+| App | Pack: original text | Pack: join lines and clean up spacing | macOS shortcut |
+| --- | --- | --- | --- |
+| [Bob](https://bobtranslate.com) | [Bob Translate](examples/actions/bob-plain.popmenu.json) | [Clean and translate with Bob](examples/actions/bob-clean.popmenu.json) | [Bob Translate.shortcut](examples/shortcuts/Bob%20Translate.shortcut) |
+| [Easydict](https://github.com/tisfeng/Easydict) | [Easydict Translate](examples/actions/easydict-plain.popmenu.json) | [Clean and translate with Easydict](examples/actions/easydict-clean.popmenu.json) | [Easydict Translate.shortcut](examples/shortcuts/Easydict%20Translate.shortcut) |
+
+Click **Download raw file** on GitHub, then follow the instructions for your file:
+
+- **Action pack**: Select the JSON file in **Preferences → Custom Actions & Search → Action Packs → Import**, check **Details** for the recipient and steps, then click **Apply**. Both variants can coexist.
+- **macOS shortcut**: Review and install the `.shortcut` in Shortcuts, then add it as a macOS Shortcut action in PopMenu. Choose **Ignore** for output because the translation app displays the result. See [setup and permissions](examples/README.md#install-a-macos-shortcut).
+
+Only running an action sends your selection to the app, whose settings determine the translation service. Bob may request Automation access on first use.
 
 ## Custom actions: text transforms and macOS shortcuts
 

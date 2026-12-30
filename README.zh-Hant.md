@@ -16,7 +16,7 @@
 - **智慧選取偵測**：優先讀取 macOS Accessibility `AXSelectedText`，若 App 不支援則自動啟用短時剪貼簿備援輪詢（每 25 ms，最多 250 ms，讀取後自動還原原剪貼簿）。
 - **情境智慧動作**：選到網址自動顯示「開啟連結」、選到 Email 自動顯示「寄送郵件」、選到本機路徑自動顯示「在 Finder 中顯示」。
 - **[動作包](examples/README.md)**：按需匯入搜尋、文字轉換或 App 動作，不依賴 macOS 捷徑。
-- **macOS 捷徑支援**：掃描可接收輸入的系統捷徑，逐項設定輸出、排序、開關和釘選。
+- **[macOS 捷徑](examples/README.md#加入-macos-捷徑)**：掃描可接收輸入的系統捷徑，逐項設定輸出、排序、開關和釘選。
 
 ## 自訂搜尋與動作釘選
 
@@ -90,12 +90,19 @@
 
 **升級提示：** 已移除內建 Bob、Easydict 和 `B`／`E` 快選鍵。升級或還原舊備份時，這兩個內建項目的開關、位置及釘選不會轉為自訂動作。已匯入的翻譯動作和本機捷徑不受升級影響。新安裝或重設後，按需匯入即可。
 
-| 先安裝對應 App | 保留原文 | 整理斷行與空白後翻譯 |
-| --- | --- | --- |
-| [Bob](https://bobtranslate.com) | [Bob 翻譯](examples/actions/bob-plain.popmenu.json) | [整理後用 Bob 翻譯](examples/actions/bob-clean.popmenu.json) |
-| [Easydict](https://github.com/tisfeng/Easydict) | [Easydict 翻譯](examples/actions/easydict-plain.popmenu.json) | [整理後用 Easydict 翻譯](examples/actions/easydict-clean.popmenu.json) |
+先安裝對應 App，再選一種方式即可。想直接翻譯可用動作包；想在「捷徑」App 編輯流程或串接其他 App，可用 macOS 捷徑。兩者互不依賴。
 
-下載需要的 JSON 原始檔，在「偏好設定 → 自訂動作與搜尋 → 動作包 → 匯入」選取檔案。按「詳情」核對收件 App 和步驟，再按「套用」。原文版和整理版可並存，不需要 macOS 捷徑。只有點選動作才會送出選字，翻譯服務依 App 設定而定。首次使用 Bob 可能需要 macOS 自動化權限。
+| App | 動作包：保留原文 | 動作包：整理斷行與空白 | macOS 捷徑 |
+| --- | --- | --- | --- |
+| [Bob](https://bobtranslate.com) | [Bob 翻譯](examples/actions/bob-plain.popmenu.json) | [整理後用 Bob 翻譯](examples/actions/bob-clean.popmenu.json) | [Bob Translate.shortcut](examples/shortcuts/Bob%20Translate.shortcut) |
+| [Easydict](https://github.com/tisfeng/Easydict) | [Easydict 翻譯](examples/actions/easydict-plain.popmenu.json) | [整理後用 Easydict 翻譯](examples/actions/easydict-clean.popmenu.json) | [Easydict Translate.shortcut](examples/shortcuts/Easydict%20Translate.shortcut) |
+
+在 GitHub 按 **Download raw file** 下載所選檔案，然後依格式操作：
+
+- **動作包**：在「偏好設定 → 自訂動作與搜尋 → 動作包 → 匯入」選取 JSON。按「詳情」核對接收 App 和步驟，再按「套用」。原文版和整理版可並存。
+- **macOS 捷徑**：在「捷徑」App 檢查並加入 `.shortcut`，再到 PopMenu 新增 macOS 捷徑動作。這兩個範例由翻譯 App 顯示結果，輸出選「忽略」。參閱[安裝與權限說明](examples/README.md#加入-macos-捷徑)。
+
+只有執行動作才會送出選字，翻譯服務依 App 設定而定。首次使用 Bob 可能需要 macOS 自動化權限。
 
 ## 自訂動作：文字轉換與 macOS 捷徑
 
