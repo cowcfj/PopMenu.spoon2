@@ -1,0 +1,16 @@
+{
+  "format": "popmenu-actions",
+  "schemaVersion": 2,
+  "actions": [
+    {
+      "type": "app",
+      "name": "整理後用 Easydict 翻譯",
+      "operation": "easydict.query",
+      "prepare": [
+        "removeLineBreaks",
+        "normalizeWhitespace",
+        "trim"
+      ]
+    }
+  ]
+}

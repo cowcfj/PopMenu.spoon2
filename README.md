@@ -15,11 +15,12 @@ A PopClip-style text selection floating menu plugin (`.spoon2`) for **Hammerspoo
 - **Menu Bar Quick Toggles**: Enable or disable individual actions directly from the menu bar submenu without opening Preferences, or hide the menu bar icon entirely.
 - **Smart Selection Detection**: Reads macOS Accessibility `AXSelectedText` first, and falls back to a brief clipboard polling loop for apps without AX support (every 25 ms, up to 250 ms, restoring the previous clipboard afterward).
 - **Context-Aware Smart Actions**: Automatically shows **Open Link** for URLs, **Send Email** for email addresses, and **Reveal in Finder** for local paths.
-- **macOS Shortcuts Support**: Scan for shortcuts that accept input, then choose an output mode to add them to the **macOS Shortcuts** submenu.
+- **[Action Packs](examples/README.md#english)**: Import searches, text transforms and app actions without installing macOS shortcuts.
+- **[macOS Shortcuts](examples/README.md#install-a-macos-shortcut)**: Add input shortcuts as individual actions with their own output, order, toggle and pin.
 
 ## Custom Searches and Pinned Actions
 
-In **Preferences → Appearance & General → Custom Searches**, click **Add**. Enter a unique name (1–40 characters), then a URL template. For example:
+In the **Preferences** sidebar, open **Custom Actions & Search** and choose **Search → Add Search**. Enter a unique name (1–40 characters), then a URL template. For example:
 
 | Name | URL template |
 | --- | --- |
@@ -28,17 +29,17 @@ In **Preferences → Appearance & General → Custom Searches**, click **Add**. 
 
 Use HTTPS with a fixed domain and exactly one `{text}` in the path or a query parameter value. Credentials, `#` fragments, and `.` or `..` path segments are not allowed. Only when you run the action does PopMenu trim and encode the selection once: `C++ & JS` becomes `C%2B%2B%20%26%20JS`. Use trusted sites only. Queries may appear in browser history, and templates are stored in plain text in settings and backups. Do not include API keys or private tokens.
 
-Each site starts enabled as a separate action. Google Search and its `S` shortcut stay unchanged. In **Actions & Order**, filter by name or domain, toggle individual actions, and clear the filter to reorder them. Scroll the single list with the mouse or trackpad. Drag a handle to the insertion line, hold near either edge to scroll, and release to move or press Esc to cancel. **Scroll Up / Down** and ↑/↓ work without dragging. Hover over ⓘ for help; click to pin or dismiss it.
+Each site starts enabled as a separate action. Google Search and its `S` shortcut stay unchanged. In **Actions & Order**, filter by name or domain, toggle individual actions, and clear the filter to reorder them. Scroll the single list with the mouse or trackpad. Drag a handle to the insertion line, hold near either edge to scroll, and release to move or press Esc to cancel. Use ↑/↓ to reorder without dragging. If gesture scrolling is unavailable, use the scroll buttons that appear below the list. Hover over a truncated action name to see its full name.
 
-**Appearance & General → Badge & Trigger** groups automatic display, clipboard fallback, theme, icon and timing with the badge preview. The converter engine and menu bar icon are in **Window & Language**.
+In the sidebar, **Floating Badge** groups automatic display, clipboard fallback, appearance, preview and timing. Use **Excluded Apps** to keep the badge out of specific apps. **Interface & Language** contains the language, text size, density, menu bar icon and Chinese converter settings.
 
-In **Appearance & General → Menu & Pins**, click **Pin** to put up to 10 actions at the top of the menu. Reorder them independently with ↑/↓. Unpinning restores the normal position. Disabled actions keep their slots; contextual actions still require a match. You can pin the entire **macOS Shortcuts** submenu. Without a selection, the usual paste menu is unchanged.
+In **Actions & Order**, each action appears once, under **Pinned Actions** or **Other Actions**. Other actions are not fixed at the top of the menu. Click **Pin** to add it to the end of the pinned section (up to 8), or **Unpin** to restore its original position. Drag or use ↑/↓ within a section. While filtering, you can still pin, unpin and toggle actions, but not reorder them. Disabled actions keep their slots; contextual actions still require a match. Pin each macOS shortcut separately. Without a selection, the usual paste menu is unchanged.
 
-**Backup & Updates** exports searches and pins with your other settings. Import replaces all settings, so older backups without these fields clear searches and pins. Review the destination sites and back up your settings before importing.
+**Backup & Updates** exports custom actions and pins with your other settings. Import replaces all settings, so older backups without these fields clear searches and pins. Review the destination sites and back up your settings before importing.
 
 ## Compact Selection Menu
 
-Choose **Appearance & General → Menu & Pins → Selection Menu → Compact**. **Full** is the default. Compact mode shows visible pins first, then matching smart actions. If no pins are visible, the first three available single actions in your normal order take their place. Other single actions move to **More Actions**; existing submenus stay at the top level.
+Choose **Compact** at the top of **Actions & Order**. **Full** is the default. Compact mode shows visible pins first, then matching smart actions. If no pins are visible, the first three available single actions in your normal order take their place. Other single actions move to **More Actions**; existing submenus stay at the top level.
 
 This does not change your pins, normal order, interface density, quick toggles, or the paste menu without a selection. Open **More Actions** to use a shortcut for an item inside it.
 
@@ -69,16 +70,13 @@ An older custom search with the same name keeps its settings and appears with a 
 | Paste | Paste current clipboard content | `V` | On |
 | Paste as Plain Text | Strip formatting and paste as plain text | `P` | On |
 
-### Translation & Reference
+### Dictionary
 
 | Action | Description | Shortcut | Default |
 | --- | --- | :---: | :---: |
-| [Bob](https://bobtranslate.com) Translate | Translate selected text with Bob | `B` | On |
-| [Easydict](https://github.com/tisfeng/Easydict) Translate | Translate via `easydict://` URL scheme | `E` | On |
 | Dictionary | Look up selected text in the built-in macOS Dictionary app | `D` | On |
-| Douban Search | Search selected text on Douban | — | On |
-| Douban Movie | Search directly on Douban Movie | — | Off |
-| Douban Book | Search directly on Douban Book | — | Off |
+
+Douban is optional on new installations and after a reset. Existing Douban searches (general, movies and books) become editable actions with their switches, order and pins preserved. Download the [Douban](examples/actions/douban.popmenu.json), [developer](examples/actions/developer-tools.popmenu.json) or [text](examples/actions/text-tools.popmenu.json) pack and [import it](#share-and-import-actions).
 
 ### Text Processing & Integrations
 
@@ -87,17 +85,44 @@ An older custom search with the same name keeps its settings and appears with a 
 | Chinese Converter | Convert between Simplified and Traditional Chinese (replace selection or copy; Auto / `OpenCC` / macOS native ICU selectable in Preferences) | — | On |
 | Change Case | UPPERCASE / lowercase / Capitalize Words | — | On |
 | Word Count | Display CJK characters, words, character count, and line count (and copy the summary) | — | On |
-| macOS Shortcuts | Run enabled shortcuts from a submenu | — | On (choose an output mode for each shortcut) |
 
-## macOS Shortcuts Support
+## Optional translation actions
 
-PopMenu can pass your selected text directly into macOS **Shortcuts**:
+**Upgrading?** Bob and Easydict are no longer built in. The `B` and `E` quick keys have been removed. Upgrades and restores discard the old built-in switches, positions and pins rather than creating custom actions. Upgrading leaves previously imported actions and local shortcuts intact. New installations and resets start without translation actions.
 
-- **Scan for shortcuts**: Click **Scan** or **Rescan** to find shortcuts that accept input via `Shortcuts Events`. The scan controls stay visible as you page through results. A failed scan keeps the last successful list without marking items missing. If no scan has succeeded, only enabled shortcuts appear.
-- **Choose an output per shortcut**: Open **Appearance & General → macOS Shortcuts**. Click the current mode next to a shortcut; the fixed **Output result mode** header explains the choices. **Copy** (the default for older settings) copies nonblank text with its original spacing and falls back to preview when clipboard safety cannot be confirmed. **Preview** shows up to 240 characters or six lines. **Copy Full Text** copies the entire result. **Ignore** runs the shortcut but discards its output. **Off** removes it from the submenu.
-- **Keep your latest copy**: If PopMenu is reading a new selection via the clipboard, the clipboard has changed since the shortcut started, or its state cannot be verified, PopMenu previews the result instead of overwriting the clipboard. Starting another shortcut or disabling the macOS Shortcuts action discards pending results. Closing the preview discards the result. This does not cancel a running shortcut or prevent the shortcut itself from changing the clipboard.
-- **Name changes and backups**: You can edit enabled shortcuts without scanning again. Only a successful scan updates names by UUID and marks missing shortcuts as **Not found**; a later failure keeps the last successful names and modes. Settings backups include modes, not scan results. Only run shortcuts you trust with the selected text.
+Install the matching app, then choose one route. Use an action pack for direct translation or a macOS shortcut to edit the workflow in Shortcuts and connect other apps. Neither requires the other.
+
+| App | Pack: original text | Pack: join lines and clean up spacing | macOS shortcut |
+| --- | --- | --- | --- |
+| [Bob](https://bobtranslate.com) | [Bob Translate](examples/actions/bob-plain.popmenu.json) | [Clean and translate with Bob](examples/actions/bob-clean.popmenu.json) | [Bob Translate.shortcut](examples/shortcuts/Bob%20Translate.shortcut) |
+| [Easydict](https://github.com/tisfeng/Easydict) | [Easydict Translate](examples/actions/easydict-plain.popmenu.json) | [Clean and translate with Easydict](examples/actions/easydict-clean.popmenu.json) | [Easydict Translate.shortcut](examples/shortcuts/Easydict%20Translate.shortcut) |
+
+Click **Download raw file** on GitHub, then follow the instructions for your file:
+
+- **Action pack**: Select the JSON file in **Preferences → Custom Actions & Search → Action Packs → Import**, check **Details** for the recipient and steps, then click **Apply**. Both variants can coexist.
+- **macOS shortcut**: Review and install the `.shortcut` in Shortcuts, then add it as a macOS Shortcut action in PopMenu. Choose **Ignore** for output because the translation app displays the result. See [setup and permissions](examples/README.md#install-a-macos-shortcut).
+
+Only running an action sends your selection to the app, whose settings determine the translation service. Bob may request Automation access on first use.
+
+## Custom actions: text transforms and macOS shortcuts
+
+Choose **Preferences → Custom Actions & Search → Actions → Add Action**, select **Text Transform** or **macOS Shortcut** and enter a display name. Toggle and drag each saved action in **Actions & Order** or use the menu bar quick toggles.
+
+- **Text Transform**: Convert Chinese, change case, trim, normalize spaces within lines or remove PDF line breaks. **URL Encode** turns `香港 Travel` into `%E9%A6%99%E6%B8%AF%20Travel` for a URL parameter. **URL Decode** reverses it without opening a link.
+- **macOS Shortcut**: Choose an input shortcut, check its ID for duplicate names, select the output and confirm. Editing scans again. Successful scans update system names by ID without changing aliases. Missing shortcuts cannot run; a failed scan keeps the last result. Only send selections to trusted shortcuts. Deleting the action does not delete the shortcut.
+- **Output**: **Copy** preserves text spacing. **Preview** shows up to 240 characters or six lines; **Copy Full Text** copies it all. **Replace** requires a verifiable original field and selection. If the clipboard changed or safety is uncertain, PopMenu previews instead. Shortcuts also support **Ignore**. Disabling the action or starting another shortcut, transform or app action discards pending results, not the shortcut’s own side effects.
+- **Upgrade**: Back up settings first. Existing shortcuts replace the old group in order, retaining its switch and their output modes (default **Copy**). The first valid entry inherits the group pin without displacing other pins.
 - **Permission**: On first scan or run, allow Hammerspoon 2 to control **Shortcuts Events** in **System Settings → Privacy & Security → Automation**.
+
+Click **Delete** beside an item, or use **Select** to export or delete several items. **Select All** covers every page of the current category only. Review the names and count before confirming. Deleting a PopMenu action removes its pin, not the shortcut in the Shortcuts app.
+
+## Share and import actions
+
+**Action packs** can combine searches, text transforms and app actions. In **Custom Actions & Search**, click **Share** beside one action or **Export** to select across pages and save a `.popmenu.json` file. Packs exclude shortcuts, selection data, switches, order, pins and app exclusions. Check search templates for private parameters before sharing. Limits: 1–100 actions, 1 MiB of UTF-8 JSON. See [examples and authoring instructions](examples/README.md#create-an-app-action-pack).
+
+Use **Action Packs → Import** from either category. Review each destination, operation and output. Click the decision on a row to skip, rename or explicitly update a custom action of the same type, then **Apply**. Duplicates are skipped by default. Updates keep positions, pins and switches.
+
+**macOS shortcuts** are shared and installed in the Shortcuts app. Add the local shortcut in PopMenu without importing JSON. A selection containing shortcuts cannot be exported. A pack containing a shortcut is rejected in full; export the other actions separately.
 
 ## Requirements
 
@@ -224,7 +249,7 @@ hs.spoons.use("PopMenu", {
 });
 ```
 
-- **Single-Key Quick Actions While Menu Is Open**: `S` Search, `C` Copy, `X` Cut, `M` Copy as Markdown, `V` Paste, `P` Paste as Plain Text, `B` Bob, `E` Easydict, `D` Dictionary, `O` Open Link, `F` Reveal in Finder.
+- **Single-Key Quick Actions While Menu Is Open**: `S` Search, `C` Copy, `X` Cut, `M` Copy as Markdown, `V` Paste, `P` Paste as Plain Text, `D` Dictionary, `O` Open Link, `F` Reveal in Finder.
 
 ## Project Structure
 

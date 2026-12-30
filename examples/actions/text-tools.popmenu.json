@@ -1,0 +1,10 @@
+{
+  "format": "popmenu-actions",
+  "schemaVersion": 1,
+  "name": "文字整理",
+  "actions": [
+    { "type": "transform", "name": "移除換行", "operation": "removeLineBreaks", "output": "preview" },
+    { "type": "transform", "name": "網址文字編碼", "operation": "urlEncode", "output": "copy" },
+    { "type": "transform", "name": "還原網址文字", "operation": "urlDecode", "output": "preview" }
+  ]
+}

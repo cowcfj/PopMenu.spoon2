@@ -40,19 +40,13 @@ const ACTION_DEFS = [
     { id: "paste", icon: () => makeSymbolIcon("doc.on.clipboard"), label: "Paste", desc: "Paste current clipboard content", labelZh: "貼上", descZh: "貼上目前剪貼簿內容", group: "core", shortcut: "V", defaultEnabled: true },
     { id: "paste_plain", icon: () => makeSymbolIcon("doc.plaintext"), label: "Paste as Plain Text", desc: "Strip formatting and paste as plain text", labelZh: "純文字貼上", descZh: "清除格式並以純文字貼上", group: "core", shortcut: "P", defaultEnabled: true },
 
-    // Translation & Reference
-    { id: "bob", icon: () => makeAppIcon("com.hezongyidev.Bob", "character.bubble"), label: "Bob Translate", desc: "Translate selected text with Bob", labelZh: "Bob 翻譯", descZh: "呼叫 Bob 翻譯選取文字", group: "lookup", shortcut: "B", defaultEnabled: true },
-    { id: "easydict", icon: () => makeAppIcon("com.izual.Easydict", "character.book.closed"), label: "Easydict Translate", desc: "Translate via easydict:// URL scheme", labelZh: "Easydict 翻譯", descZh: "透過 easydict:// 查詢翻譯", group: "lookup", shortcut: "E", defaultEnabled: true },
+    // Reference
     { id: "dictionary", icon: () => makeSymbolIcon("book"), label: "Dictionary", desc: "Look up selected text in macOS Dictionary", labelZh: "字典查詢", descZh: "開啟 macOS 內建「辭典」查詢", group: "lookup", shortcut: "D", defaultEnabled: true },
-    { id: "douban", icon: () => makeSymbolIcon("magnifyingglass.circle"), label: "Douban Search", desc: "Search selected text on Douban", labelZh: "豆瓣搜尋", descZh: "在豆瓣綜合搜尋選取文字", group: "lookup", defaultEnabled: true },
-    { id: "douban_movie", icon: () => makeSymbolIcon("film"), label: "Douban Movie", desc: "Search directly on Douban Movie", labelZh: "豆瓣電影搜尋", descZh: "直接搜尋豆瓣電影", group: "lookup", defaultEnabled: false },
-    { id: "douban_book", icon: () => makeSymbolIcon("book.closed"), label: "Douban Book", desc: "Search directly on Douban Book", labelZh: "豆瓣讀書搜尋", descZh: "直接搜尋豆瓣讀書", group: "lookup", defaultEnabled: false },
 
     // Text Transformations & Stats
     { id: "zh_convert", icon: () => makeSymbolIcon("arrow.left.arrow.right"), label: "Chinese Converter", desc: "Convert Simplified / Traditional Chinese (replace or copy)", labelZh: "簡繁轉換器", descZh: "簡體／繁體互轉（替換選字或複製）", group: "text", defaultEnabled: true },
     { id: "case_convert", icon: () => makeSymbolIcon("textformat"), label: "Change Case", desc: "UPPERCASE / lowercase / Capitalize Words", labelZh: "大小寫轉換", descZh: "大寫 / 小寫 / 首字母大寫", group: "text", defaultEnabled: true },
     { id: "word_count", icon: () => makeSymbolIcon("number"), label: "Word Count", desc: "Show CJK characters, words, and character counts", labelZh: "字數統計", descZh: "即時顯示中文字數、英文詞數與字元數", group: "text", defaultEnabled: true },
-    { id: "shortcuts", icon: () => makeSymbolIcon("square.stack.3d.up"), label: "macOS Shortcuts", desc: "Scan for shortcuts and choose each output mode in Appearance & General → macOS Shortcuts.", labelZh: "macOS 捷徑", descZh: "到「外觀與一般設定 → macOS 捷徑」掃描並設定各捷徑的輸出方式。", group: "text", defaultEnabled: true },
 ];
 
 const ACTION_DEF_MAP = {};
@@ -62,7 +56,7 @@ ACTION_DEFS.forEach((d) => {
 
 // Keep handling older custom searches that share the retired RGB name.
 const LEGACY_SEARCH_NAMES = new Set(["copy rgb", "複製 rgb"]);
-const MAX_PINS = 10;
+const MAX_PINS = 8;
 const PREFERENCES_LABEL = ["Preferences…", "偏好設定…"];
 const ENABLE_ALL_LABEL = ["Enable All Actions", "開啟全部動作"];
 
@@ -103,7 +97,7 @@ function buildSearchURL(template, text) {
     }
 }
 
-function searchNameError(name, names) {
+function actionNameError(name, names) {
     if (!name || name === "-" || /[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(name) || [...name].length > 40) return "name";
     return names.has(name.toLowerCase()) ? "duplicate" : null;
 }
@@ -114,30 +108,101 @@ function builtInNames(builtIns) {
     return new Set([...LEGACY_SEARCH_NAMES, ...labels.map(label => label.toLowerCase())]);
 }
 
-function normalizeCustomSearches(value, builtIns = ACTION_DEFS) {
+const TRANSFORM_NAMES = {
+    toTraditional: ["Traditional Chinese", "繁體"], toSimplified: ["Simplified Chinese", "簡體"],
+    uppercase: ["Uppercase", "大寫"], lowercase: ["Lowercase", "小寫"], capitalize: ["Capitalize Words", "首字母大寫"],
+    trim: ["Trim", "移除首尾空白"], normalizeWhitespace: ["Normalize Whitespace", "合併多餘空白"],
+    removeLineBreaks: ["Remove Line Breaks", "移除換行"],
+    urlEncode: ["URL Encode", "網址文字編碼"], urlDecode: ["URL Decode", "還原網址文字"],
+};
+const TRANSFORM_OUTPUTS = { copy: ["Copy", "複製"], preview: ["Preview", "預覽"], replace: ["Replace", "替換選字"] };
+
+const APP_OPERATIONS = {
+    "bob.translate": { id: "bob", name: "Bob", bundle: "com.hezongyidev.Bob" },
+    "easydict.query": { id: "easydict", name: "Easydict", bundle: "com.izual.Easydict" },
+};
+const APP_PREPARATIONS = ["removeLineBreaks", "normalizeWhitespace", "trim"];
+
+function validateCustomAction(input, names) {
+    const name = typeof input?.name === "string" ? input.name.trim() : "";
+    const error = actionNameError(name, names);
+    if (error) return { ok: false, error };
+    if (input.type === "app") {
+        const { operation, prepare = [] } = input;
+        if (Object.keys(input).some(k => !["id", "name", "type", "operation", "prepare"].includes(k)) ||
+            typeof operation !== "string" || !Object.hasOwn(APP_OPERATIONS, operation) ||
+            !Array.isArray(prepare) || prepare.length > APP_PREPARATIONS.length || new Set(prepare).size !== prepare.length ||
+            !prepare.every(step => APP_PREPARATIONS.includes(step))) return { ok: false, error: "operation" };
+        return { ok: true, action: { type: "app", name, operation, prepare: [...prepare] } };
+    }
+    if (input.type === "shortcut") {
+        const { shortcutName, shortcutId, output } = input;
+        if (typeof shortcutName !== "string" || !shortcutName.trim() ||
+            (shortcutId !== undefined && (typeof shortcutId !== "string" || !shortcutId.trim()))) return { ok: false, error: "shortcut" };
+        if (typeof output !== "string" || !Object.hasOwn(SHORTCUT_OUTPUTS, output)) return { ok: false, error: "output" };
+        const action = { type: input.type, name, shortcutName: shortcutName.trim(), output };
+        if (shortcutId) action.shortcutId = shortcutId.trim();
+        return { ok: true, action };
+    }
+    if (input.type === "transform") {
+        const { operation, output } = input;
+        if (typeof operation !== "string" || !Object.hasOwn(TRANSFORM_NAMES, operation)) return { ok: false, error: "operation" };
+        if (typeof output !== "string" || !Object.hasOwn(TRANSFORM_OUTPUTS, output)) return { ok: false, error: "output" };
+        return { ok: true, action: { type: input.type, name, operation, output } };
+    }
+    if (input.type !== "search") return { ok: false, error: "type" };
+    const result = validateSearchTemplate(input.urlTemplate);
+    if (!result.ok) return result;
+    return { ok: true, action: { type: input.type, name, urlTemplate: input.urlTemplate } };
+}
+
+function normalizeCustomActions(saved, builtIns = ACTION_DEFS) {
+    // An explicitly empty list must not resurrect searches from an older backup.
+    const legacy = !Object.prototype.hasOwnProperty.call(saved, "customActions");
+    const field = legacy ? "customSearches" : "customActions";
+    const value = saved[field];
     const items = [], invalidIndexes = [];
     const ids = new Set(builtIns.map(d => d.id));
     const names = builtInNames(builtIns);
     for (const name of LEGACY_SEARCH_NAMES) names.delete(name);
     if (Array.isArray(value)) value.forEach((item, index) => {
         const id = item?.id;
-        const name = typeof item?.name === "string" ? item.name.trim() : "";
+        const result = validateCustomAction(legacy ? { ...item, type: "search" } : item, names);
         if (typeof id !== "string" || !/^custom:[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id.slice(7))) ||
-            ids.has(id) || searchNameError(name, names) || !validateSearchTemplate(item.urlTemplate).ok) {
+            ids.has(id) || !result.ok) {
             invalidIndexes.push(index);
             return;
         }
         ids.add(id);
-        names.add(name.toLowerCase());
-        items.push({ id, name, urlTemplate: item.urlTemplate });
+        names.add(result.action.name.toLowerCase());
+        items.push({ id, ...result.action });
     });
-    return { items, invalidIndexes };
+    return { field, items, invalidIndexes };
 }
 
-function getActionDefs(settings, builtIns = ACTION_DEFS) {
-    const searches = settings.customSearches || [];
-    const names = new Set(searches.map(item => item.name.toLowerCase()));
-    return builtIns.concat(searches.map(({ id, name, urlTemplate }) => {
+function getActionDefs(settings, builtIns = ACTION_DEFS, scanned) {
+    const actions = settings.customActions || [];
+    const names = new Set(actions.map(item => item.name.toLowerCase()));
+    return builtIns.concat(actions.map(action => {
+        const { id, type, name, urlTemplate } = action;
+        if (type === "shortcut") {
+            const missing = !!action.shortcutId && scanned && !scanned.has(action.shortcutId);
+            const status = !action.shortcutId ? ["Unbound", "尚未綁定"] : missing ? ["Not found", "未找到"] : null;
+            const description = lang => [status?.[lang], action.shortcutName, SHORTCUT_OUTPUTS[action.output][lang]].filter(Boolean).join(" · ");
+            return { id, type, action, label: name, labelZh: name, group: "custom", unavailable: !!status,
+                desc: description(0), descZh: description(1), icon: () => makeSymbolIcon("square.stack.3d.up") };
+        }
+        if (type === "app") {
+            const target = APP_OPERATIONS[action.operation];
+            const description = lang => [target.name, ...action.prepare.map(step => TRANSFORM_NAMES[step][lang])].join(" · ");
+            return { id, type, action, label: name, labelZh: name, group: "custom", defaultEnabled: true,
+                desc: description(0), descZh: description(1), icon: () => makeAppIcon(target.bundle, "character.bubble") };
+        }
+        if (type === "transform") {
+            const description = lang => `${TRANSFORM_NAMES[action.operation][lang]} · ${TRANSFORM_OUTPUTS[action.output][lang]}`;
+            return { id, type, action, label: name, labelZh: name, group: "custom", defaultEnabled: true,
+                desc: description(0), descZh: description(1), icon: () => makeSymbolIcon("textformat") };
+        }
         const host = validateSearchTemplate(urlTemplate).host;
         const legacy = LEGACY_SEARCH_NAMES.has(name.toLowerCase());
         // Even a generated prefix or host suffix can already be a saved search name.
@@ -149,14 +214,15 @@ function getActionDefs(settings, builtIns = ACTION_DEFS) {
             return title;
         }
         return {
-            id, label: displayName("Search: "), labelZh: displayName("搜尋："),
+            id, type, label: displayName("Search: "), labelZh: displayName("搜尋："),
             desc: host, group: "custom", urlTemplate,
             icon: () => makeSymbolIcon("magnifyingglass"), defaultEnabled: true,
         };
     }));
 }
 
-const SHORTCUT_OUTPUTS = ["copy", "preview", "ignore"];
+const SHORTCUT_OUTPUTS = { ...TRANSFORM_OUTPUTS, ignore: ["Ignore", "忽略"] };
+const LEGACY_SHORTCUT_OUTPUTS = ["copy", "preview", "ignore"];
 const MENU_MODES = ["full", "compact"];
 const DENSITIES = ["auto", "standard", "compact"];
 const BADGE_ICONS = ["menu", "sparkle", "bolt"];
@@ -194,9 +260,8 @@ function createDefaultSettings() {
         ],
         actionOrder,
         actionEnabled,
-        customSearches: [],
+        customActions: [],
         pinnedActionIds: [],
-        enabledShortcuts: [], // [{ id, name, output? }]; omitted output means copy
     };
 }
 
@@ -213,9 +278,187 @@ function isSystemExcludedApp(bundleID) {
     return SYSTEM_EXCLUDED_APPS.has(bundleID);
 }
 
-function shortcutSetting(id, name, output = "copy") {
-    if (output === "copy") return { id, name };
-    return { id, name, output: SHORTCUT_OUTPUTS.includes(output) ? output : "ignore" };
+function nextCustomId(settings) {
+    const reserved = new Set([...settings.actionOrder, ...settings.customActions.map(item => item.id)]);
+    let number = 1;
+    while (reserved.has(`custom:${number}`)) number++;
+    return `custom:${number}`;
+}
+
+function uniqueActionName(value, names) {
+    const base = [...value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ").trim()];
+    for (let i = 1; ; i++) {
+        const suffix = i === 1 ? "" : ` (${i})`;
+        const name = base.slice(0, 40 - suffix.length).join("").trimEnd() + suffix;
+        if (!actionNameError(name, names)) {
+            names.add(name.toLowerCase());
+            return name;
+        }
+    }
+}
+
+// Action packs carry data only. Never spread a file's fields into local settings.
+const PACK_LIMIT = 1024 * 1024;
+const PACK_FIELDS = {
+    search: ["urlTemplate"], transform: ["operation", "output"], app: ["operation", "prepare"],
+};
+
+function withinPackLimit(raw) {
+    if (typeof raw !== "string" || raw.length > PACK_LIMIT) return false;
+    let bytes = 0;
+    for (const ch of raw) {
+        const cp = ch.codePointAt(0);
+        bytes += cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+        if (bytes > PACK_LIMIT) return false;
+    }
+    return true;
+}
+
+function parseActionPack(raw) {
+    if (!withinPackLimit(raw)) return { ok: false, error: "size" };
+    let pack;
+    try { pack = JSON.parse(raw); } catch (_) { return { ok: false, error: "json" }; }
+    const allowed = ["format", "schemaVersion", "name", "author", "actions"];
+    if (pack?.format !== "popmenu-actions" || ![1, 2].includes(pack.schemaVersion) || Object.keys(pack).some(key => !allowed.includes(key)) ||
+        [pack.name, pack.author].some(s => s !== undefined && (typeof s !== "string" || [...s].length > 100)) ||
+        !Array.isArray(pack.actions) || pack.actions.length < 1 || pack.actions.length > 100) return { ok: false, error: "format" };
+    for (const [index, input] of pack.actions.entries()) {
+        if (input?.type === "shortcut") return { ok: false, error: "shortcut", index };
+        const result = validateCustomAction(input, new Set());
+        if (!result.ok || (input.type === "app" && pack.schemaVersion !== 2) ||
+            Object.keys(input).some(key => !Object.hasOwn(result.action, key)) ||
+            (input.urlTemplate && [...input.urlTemplate].length > 4096)) return { ok: false, error: "action", index };
+        pack.actions[index] = result.action;
+    }
+    return { ok: true, pack };
+}
+
+function serializeActionPack(actions) {
+    const items = actions.map(item => {
+        if (!Object.hasOwn(PACK_FIELDS, item.type)) throw new Error("Unsupported action");
+        const entry = { type: item.type, name: item.name };
+        for (const key of PACK_FIELDS[item.type]) entry[key] = item[key];
+        return entry;
+    });
+    const schemaVersion = items.some(item => item.type === "app") ? 2 : 1;
+    const raw = JSON.stringify({ format: "popmenu-actions", schemaVersion, actions: items }, null, 2);
+    if (!parseActionPack(raw).ok) throw new Error("Invalid action pack");
+    return raw;
+}
+
+function planActionImport(settings, pack) {
+    const baseline = JSON.stringify(settings);
+    const { rows, counts } = applyActionImport(settings, { pack, baseline });
+    return { pack, baseline, rows, counts };
+}
+
+function importConflict(action, existing, actions, reserved, touched) {
+    const same = other => other.type === action.type && PACK_FIELDS[action.type].every(key =>
+        key === "prepare" ? JSON.stringify(other.prepare) === JSON.stringify(action.prepare) : other[key] === action[key]);
+    if (reserved.has(action.name.toLowerCase())) return "reserved";
+    if (!existing) return actions.some(same) ? "content" : "";
+    if (same(existing)) return "identical";
+    if (touched.has(existing.id)) return "pack";
+    if (existing.type !== action.type) return "type";
+    return "name";
+}
+
+// Preview and commit replay the same decisions on a copy, including earlier rows in this pack.
+function applyActionImport(settings, plan, decisions = []) {
+    if (JSON.stringify(settings) !== plan.baseline) return { ok: false, error: "stale" };
+    const next = JSON.parse(plan.baseline);
+    const actions = next.customActions;
+    const reserved = builtInNames(ACTION_DEFS);
+    const touched = new Set(), rows = [];
+    const counts = { added: 0, updated: 0, skipped: 0 };
+    for (const [index, input] of plan.pack.actions.entries()) {
+        const decision = decisions[index] || {};
+        const action = { ...input };
+        const invalid = { ok: false, error: "decision", index };
+        if (!Object.hasOwn(PACK_FIELDS, action.type) || decision.binding) return invalid;
+        const existing = actions.find(a => a.name.toLowerCase() === action.name.toLowerCase());
+        const conflict = importConflict(action, existing, actions, reserved, touched);
+        const mode = decision.mode || (conflict ? "skip" : "add");
+        const canUpdate = conflict === "name";
+        const canAdd = !conflict || conflict === "content";
+        if (mode === "skip") counts.skipped++;
+        else {
+            if (mode === "update" && canUpdate) {
+                action.id = existing.id;
+                action.name = existing.name;
+                actions[actions.indexOf(existing)] = action;
+                counts.updated++;
+            } else {
+                if (mode === "rename") {
+                    const name = typeof decision.name === "string" ? decision.name.trim() : "";
+                    if (actionNameError(name, reserved) || actions.some(item => item.name.toLowerCase() === name.toLowerCase())) return invalid;
+                    action.name = name;
+                } else if (mode !== "add" || !canAdd) return invalid;
+                action.id = nextCustomId(next);
+                actions.push(action);
+                next.actionOrder.push(action.id);
+                next.actionEnabled[action.id] = true;
+                counts.added++;
+            }
+            touched.add(action.id);
+        }
+        rows.push({ index, action, existing, conflict, mode, canUpdate, canAdd });
+    }
+    return { ok: true, settings: next, counts, rows };
+}
+
+const pendingMigration = new WeakSet();
+
+function migrateShortcutGroup(settings) {
+    const legacy = settings.enabledShortcuts;
+    delete settings.enabledShortcuts;
+    if (!Array.isArray(legacy)) return;
+    const names = builtInNames(ACTION_DEFS);
+    const bound = new Map();
+    for (const item of settings.customActions) {
+        names.add(item.name.toLowerCase());
+        if (item.shortcutId) bound.set(item.shortcutId, item.id);
+    }
+    const ids = [], seen = new Set();
+    for (const item of legacy) {
+        const shortcutId = typeof item?.id === "string" && item.id.trim();
+        const shortcutName = typeof item?.name === "string" && item.name.trim();
+        if (!shortcutId || !shortcutName || seen.has(shortcutId)) continue;
+        seen.add(shortcutId);
+        let id = bound.get(shortcutId);
+        if (!id) {
+            id = nextCustomId(settings);
+            const name = uniqueActionName(shortcutName, names);
+            const output = item.output === undefined ? "copy" : LEGACY_SHORTCUT_OUTPUTS.includes(item.output) ? item.output : "ignore";
+            settings.customActions.push({ id, type: "shortcut", name, shortcutId, shortcutName, output });
+            settings.actionEnabled[id] = settings.actionEnabled.shortcuts !== false;
+        }
+        ids.push(id);
+    }
+    if (ids.length) pendingMigration.add(settings);
+    settings.actionOrder = settings.actionOrder.flatMap(id => id === "shortcuts" ? ids : [id]);
+    settings.pinnedActionIds = settings.pinnedActionIds.map(id => id === "shortcuts" ? ids[0] : id);
+}
+
+function migrateLegacyActions(settings) {
+    const sites = [
+        ["douban", "Douban Search", "豆瓣搜尋", "https://www.douban.com/search?q={text}"],
+        ["douban_movie", "Douban Movie", "豆瓣電影搜尋", "https://search.douban.com/movie/subject_search?search_text={text}"],
+        ["douban_book", "Douban Book", "豆瓣讀書搜尋", "https://search.douban.com/book/subject_search?search_text={text}"],
+    ];
+    const names = new Set(settings.customActions.map(a => a.name.toLowerCase()));
+    for (const [legacy, en, zh, urlTemplate] of sites) {
+        const { actionOrder, actionEnabled, pinnedActionIds } = settings;
+        if (!actionOrder.includes(legacy) && !Object.hasOwn(actionEnabled, legacy) && !pinnedActionIds.includes(legacy)) continue;
+        const id = nextCustomId(settings);
+        const name = uniqueActionName(settings.language === "zh-Hant" ? zh : en, names);
+        settings.customActions.push({ id, type: "search", name, urlTemplate });
+        actionEnabled[id] = typeof actionEnabled[legacy] === "boolean" ? actionEnabled[legacy] : legacy === "douban";
+        delete actionEnabled[legacy];
+        const replace = key => key === legacy ? id : key;
+        settings.actionOrder = actionOrder.map(replace);
+        settings.pinnedActionIds = pinnedActionIds.map(replace);
+    }
 }
 
 function mergeSettings(saved) {
@@ -259,25 +502,27 @@ function mergeSettings(saved) {
         : defaults.badgeAutoHideSeconds;
     delete merged.potPort;
 
-    merged.customSearches = normalizeCustomSearches(saved.customSearches).items;
+    merged.customActions = normalizeCustomActions(saved).items;
+    delete merged.customSearches;
+    merged.actionOrder = Array.isArray(saved.actionOrder) ? saved.actionOrder : [];
+    merged.pinnedActionIds = Array.isArray(saved.pinnedActionIds) ? saved.pinnedActionIds : [];
+    merged.actionEnabled = { ...saved.actionEnabled };
+    migrateShortcutGroup(merged);
+    migrateLegacyActions(merged);
     const nextEnabled = { ...defaults.actionEnabled };
-    for (const { id } of merged.customSearches) nextEnabled[id] = true;
-    if (saved.actionEnabled && typeof saved.actionEnabled === "object") {
-        Object.keys(nextEnabled).forEach((id) => {
-            if (typeof saved.actionEnabled[id] === "boolean") {
-                nextEnabled[id] = saved.actionEnabled[id];
-            }
-        });
+    for (const { id } of merged.customActions) nextEnabled[id] = true;
+    for (const id of Object.keys(nextEnabled)) {
+        if (typeof merged.actionEnabled[id] === "boolean") nextEnabled[id] = merged.actionEnabled[id];
+    }
+    for (const item of merged.customActions) {
+        if (item.type === "shortcut" && !item.shortcutId) nextEnabled[item.id] = false;
     }
     merged.actionEnabled = nextEnabled;
 
     // Each known ID can be claimed once; append missing actions in default order.
     const remaining = new Set(Object.keys(nextEnabled));
-    const pins = Array.isArray(saved.pinnedActionIds) ? saved.pinnedActionIds : [];
-    merged.pinnedActionIds = [...new Set(pins.filter(id => remaining.has(id)))].slice(0, MAX_PINS);
-    const savedOrder = Array.isArray(saved.actionOrder)
-        ? saved.actionOrder.filter((id) => remaining.delete(id))
-        : [];
+    merged.pinnedActionIds = [...new Set(merged.pinnedActionIds.filter(id => remaining.has(id)))].slice(0, MAX_PINS);
+    const savedOrder = merged.actionOrder.filter(id => remaining.delete(id));
     merged.actionOrder = [...savedOrder, ...remaining];
 
     merged.autoBadgeExcludedApps = normalizeAutoBadgeExcludedApps(
@@ -293,20 +538,6 @@ function mergeSettings(saved) {
         merged.updateCheckMode = "manual";
     }
 
-    if (!Array.isArray(merged.enabledShortcuts)) {
-        merged.enabledShortcuts = [];
-    } else {
-        const seenSc = new Set();
-        merged.enabledShortcuts = merged.enabledShortcuts
-            .filter((item) => item && typeof item.id === "string" && item.id.trim() && typeof item.name === "string" && item.name.trim())
-            .map((item) => shortcutSetting(item.id.trim(), item.name.trim(), item.output))
-            .filter((item) => {
-                if (seenSc.has(item.id)) return false;
-                seenSc.add(item.id);
-                return true;
-            });
-    }
-
     return merged;
 }
 
@@ -319,12 +550,24 @@ function loadSettings() {
     return mergeSettings(saved);
 }
 
-function saveSettings() {
+function persistSettings(next) {
     try {
-        hs.userdefaults.set(STORAGE_KEY, state.settings);
-    } catch (err) {
-        console.log("[PopMenu] Failed to save settings: " + err);
+        return hs.userdefaults.set(STORAGE_KEY, next) !== false;
+    } catch (_) { return false; }
+}
+
+function saveSettings() {
+    if (!persistSettings(state.settings)) {
+        showToast(t("Could not save settings.", "無法儲存設定。"));
+        return false;
     }
+    if (pendingMigration.delete(state.settings)) notifyMigration();
+    return true;
+}
+
+function notifyMigration() {
+    showToast(t("Shortcuts are now separate in Actions & Order. The first inherits the group pin.",
+        "捷徑已分列於「動作與排序」，第一個捷徑承接原有群組釘選。"), 4);
 }
 
 // Safe pasteboard UTIs to snapshot/restore without triggering lazy expensive conversions
@@ -418,7 +661,12 @@ const state = {
     statusMenuBar: null,
     prefsWindow: null,
     prefsView: null,
-    shortcutRun: 0,
+    prefsSpare: null,
+    actionGeneration: 0,
+    runningActionId: null,
+    replacement: null,
+    builtInRestore: null,
+    pendingPastes: 0,
     shortcutPreview: null,
     eventTap: null,
     hotkey: null,
@@ -575,41 +823,71 @@ function pasteboardChangeCount() {
     }
 }
 
-function writeTemporaryText(text) {
-    const saved = snapshotPasteboard();
+function guardedSnapshot() {
+    // Filtering by type can silently drop entire items or a private representation.
+    const items = hs.pasteboard.readItems();
+    if (!Array.isArray(items) || !items.length) return null;
+    for (const item of items) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+        const types = Object.keys(item);
+        if (!types.length || types.some(type => !RESTORE_UTIS.includes(type) || item[type] == null)) return null;
+    }
+    return items;
+}
+
+function writeTemporaryText(text, canWrite) {
+    // Built-in pastes cannot be cancelled. Never snapshot another action's temporary text.
+    if (canWrite && (state.builtInRestore || state.pendingPastes)) return null;
+    if (!canWrite) state.replacement?.cancel();
+
+    // Guarded replacements need a restorable snapshot; don't fall back to a lossy text read.
+    const saved = canWrite ? guardedSnapshot() : snapshotPasteboard();
+    if (!Array.isArray(saved) || (canWrite && !canWrite())) return null;
     if (hs.pasteboard.writeString(text) === false) return null;
     const writtenCount = pasteboardChangeCount();
 
     // A later copy wins, even when its plain text is identical.
-    return () => {
+    const restore = () => {
         if (Number.isFinite(writtenCount) && pasteboardChangeCount() === writtenCount) {
             restorePasteboard(saved);
         }
+        if (state.builtInRestore === restore) state.builtInRestore = null;
     };
+    restore.writtenCount = writtenCount;
+    if (!canWrite) state.builtInRestore = restore;
+    return restore;
 }
 
 function sendKeyToApp(mods, key, targetApp, delaySec = 0.05) {
+    // The clipboard is consumed at key dispatch, not when the menu item is clicked.
+    const pasting = key === "v";
+    if (pasting) {
+        state.replacement?.cancel();
+        state.pendingPastes++;
+    }
+    const finish = () => { if (pasting) state.pendingPastes--; };
+    const failed = () => {
+        finish();
+        showToast(t("Unable to send key. Check Event Posting access.", "無法送出按鍵，請確認事件輸入權限。"));
+    };
     const run = () => {
         try {
-            if (targetApp && targetApp.isRunning) {
-                if (!targetApp.isActive) {
-                    targetApp.activate();
-                }
+            if (targetApp?.isRunning) {
+                if (!targetApp.isActive) targetApp.activate();
                 hs.timer.doAfter(0.03, () => {
-                    hs.eventtap.keyStroke(mods, key, targetApp);
+                    try { hs.eventtap.keyStroke(mods, key, targetApp); }
+                    catch (_) { return failed(); }
+                    finish();
                 });
             } else {
                 hs.eventtap.keyStroke(mods, key);
+                finish();
             }
-        } catch (err) {
-            console.log("[PopMenu] keyStroke error: " + err);
-        }
+        } catch (_) { failed(); }
     };
-    if (delaySec > 0) {
-        hs.timer.doAfter(delaySec, run);
-    } else {
-        run();
-    }
+    if (delaySec <= 0) return run();
+    try { hs.timer.doAfter(delaySec, run); }
+    catch (_) { failed(); }
 }
 
 function replaceSelection(newText, targetApp) {
@@ -617,19 +895,28 @@ function replaceSelection(newText, targetApp) {
     const restoreIfUnchanged = writeTemporaryText(newText);
     if (!restoreIfUnchanged) return;
 
-    const doPaste = () => {
+    function schedule(seconds, callback) {
+        try {
+            if (hs.timer.doAfter(seconds, callback)) return;
+        } catch (_) {}
+        restoreIfUnchanged();
+    }
+    schedule(0.05, () => {
         try {
             if (targetApp && targetApp.isRunning && !targetApp.isActive) {
                 targetApp.activate();
             }
         } catch (_) {}
-        hs.timer.doAfter(0.04, () => {
-            hs.eventtap.keyStroke(["cmd"], "v", targetApp || null);
-            hs.timer.doAfter(0.24, restoreIfUnchanged);
+        schedule(0.04, () => {
+            try {
+                if (hs.eventtap.keyStroke(["cmd"], "v", targetApp || null) === false) return restoreIfUnchanged();
+            } catch (_) {
+                restoreIfUnchanged();
+                return showToast(t("Unable to send key. Check Event Posting access.", "無法送出按鍵，請確認事件輸入權限。"));
+            }
+            schedule(0.24, restoreIfUnchanged);
         });
-    };
-
-    hs.timer.doAfter(0.05, doPaste);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -733,6 +1020,36 @@ function toCapitalizeWords(text) {
         /(^|[\s(\[{"'/-])([a-zA-Z])([a-zA-Z']*)/g,
         (_, prefix, first, rest) => prefix + first.toUpperCase() + rest.toLowerCase()
     );
+}
+
+function removeLineBreaks(text) {
+    // Consume whitespace runs once. Preserve horizontal whitespace away from a line break.
+    return text.replace(/[\s\u0085]+/gu, (space, index) => {
+        if (!/[\r\n\u0085\u2028\u2029]/.test(space)) return space;
+        const end = index + space.length;
+        if (!index || end === text.length) return "";
+        const left = text.slice(Math.max(0, index - 2), index);
+        const right = text.slice(end, end + 2);
+        if (/^\p{P}/u.test(right) || (/\p{Script=Han}$/u.test(left) && /^\p{Script=Han}/u.test(right))) return "";
+        return " ";
+    });
+}
+
+async function transformText(operation, text) {
+    if (typeof text !== "string") throw new TypeError("Expected text");
+    switch (operation) {
+        case "toTraditional": return convertChinese(text, false);
+        case "toSimplified": return convertChinese(text, true);
+        case "uppercase": return text.toUpperCase();
+        case "lowercase": return text.toLowerCase();
+        case "capitalize": return toCapitalizeWords(text);
+        case "trim": return text.trim();
+        case "normalizeWhitespace": return text.replace(/[ \t]+/g, " ");
+        case "removeLineBreaks": return removeLineBreaks(text);
+        case "urlEncode": return encodeURIComponent(text);
+        case "urlDecode": return decodeURIComponent(text);
+        default: throw new Error("Unknown transform");
+    }
 }
 
 function decodeHtmlEntities(str) {
@@ -911,18 +1228,15 @@ function convertChinese(text, toSimplified) {
 // External App Integrations (Bob, Easydict, Dictionary, Finder)
 // ---------------------------------------------------------------------------
 
-function translateWithBob(text) {
-    const escaped = escapeAppleScriptString(text);
-    const script = `tell application id "com.hezongyidev.Bob"\n  translate "${escaped}"\nend tell`;
-    hs.osascript.applescript(script).then((res) => {
-        if (!res || !res.success) {
-            showToast(t("Unable to call Bob. Ensure Bob is installed and Automation permission is allowed.", "無法呼叫 Bob，請確認 Bob 已安裝並允許自動化權限"));
-            console.log("[PopMenu] Bob error: " + JSON.stringify(res));
-        }
-    });
+async function translateWithBob(text) {
+    // Keep selected text out of both the script source and the process arguments.
+    const script = `use framework "Foundation"
+        set inputData to current application's NSFileHandle's fileHandleWithStandardInput()'s readDataToEndOfFile()
+        set queryText to (current application's NSString's alloc()'s initWithData:inputData encoding:4) as text
+        tell application id "${APP_OPERATIONS["bob.translate"].bundle}" to translate queryText`;
+    const result = await hs.task.builder("/usr/bin/osascript").withArgs("-e", script).withInput(text).run();
+    return result.exitCode === 0;
 }
-
-const EASYDICT_BUNDLE_ID = "com.izual.Easydict";
 
 function isAppRunning(bundleID) {
     try {
@@ -933,66 +1247,49 @@ function isAppRunning(bundleID) {
     }
 }
 
-function launchAppByBundleID(bundleID) {
-    return new Promise((resolve) => {
-        const fallbackOpen = () => {
-            try {
-                const task = hs.task.create("/usr/bin/open", ["-b", bundleID], (exitCode) => {
-                    if (exitCode !== 0) {
-                        console.log(`[PopMenu] open -b ${bundleID} exited with ${exitCode}`);
-                    }
-                    resolve(exitCode === 0);
-                });
-                task.start();
-            } catch (err) {
-                console.log(`[PopMenu] fallback open failed for ${bundleID}: ${err}`);
-                resolve(false);
-            }
-        };
-
-        try {
-            hs.application
-                .launchOrFocus(bundleID)
-                .then((ok) => {
-                    if (ok) {
-                        resolve(true);
-                    } else {
-                        console.log(`[PopMenu] launchOrFocus returned false for ${bundleID}, trying open -b`);
-                        fallbackOpen();
-                    }
-                })
-                .catch((err) => {
-                    console.log(`[PopMenu] launchOrFocus error for ${bundleID}: ${err}, trying open -b`);
-                    fallbackOpen();
-                });
-        } catch (err) {
-            console.log(`[PopMenu] launchOrFocus threw for ${bundleID}: ${err}, trying open -b`);
-            fallbackOpen();
-        }
-    });
+async function launchAppByBundleID(bundleID, run) {
+    try {
+        if (await hs.application.launchOrFocus(bundleID)) return true;
+    } catch (_) { /* Try the same bundle through Launch Services. */ }
+    if (!currentRun(run)) return false;
+    const result = await hs.task.runAsync("/usr/bin/open", ["-b", bundleID]);
+    return result.exitCode === 0;
 }
 
-function translateWithEasydict(text) {
-    const url = "easydict://query?text=" + encodeQuery(text);
-    const openQuery = () => {
-        const ok = hs.urlevent.openURL(url);
-        if (!ok) {
-            showToast(t("Unable to open Easydict", "無法開啟 Easydict"));
-        }
-    };
+async function translateWithEasydict(text, run) {
+    const { bundle } = APP_OPERATIONS["easydict.query"];
+    if (typeof hs.urlevent.openURLWithBundle !== "function") return false;
+    const url = "easydict://query?text=" + encodeURIComponent(text);
+    if (!isAppRunning(bundle)) {
+        if (!await launchAppByBundleID(bundle, run) || !currentRun(run)) return false;
+        await new Promise(resolve => hs.timer.doAfter(0.8, resolve));
+    }
+    return currentRun(run) && hs.urlevent.openURLWithBundle(url, bundle);
+}
 
-    if (isAppRunning(EASYDICT_BUNDLE_ID)) {
-        openQuery();
+async function runAppAction(action, text) {
+    const { id, operation } = action;
+    if (!state.popupMenuBar || !state.settings.actionEnabled[id] || !state.settings.customActions.includes(action)) return;
+    const target = APP_OPERATIONS[operation];
+    const run = beginActionRun(id, target.name);
+    try {
+        for (const step of action.prepare) text = await transformText(step, text);
+    } catch (_) {
+        if (currentRun(run)) showToast(t("Text conversion failed", "文字轉換失敗"));
         return;
     }
-
-    launchAppByBundleID(EASYDICT_BUNDLE_ID).then((ok) => {
-        if (!ok) {
-            showToast(t("Unable to open Easydict", "無法開啟 Easydict"));
+    if (!currentRun(run) || !text.trim()) return;
+    try {
+        if (!hs.application.pathForBundleID(target.bundle)) {
+            showToast(t(`Please install ${target.name} first`, `請先安裝 ${target.name}`));
             return;
         }
-        hs.timer.doAfter(0.8, openQuery);
-    });
+        if (operation === "bob.translate" && await translateWithBob(text)) return;
+        if (operation === "easydict.query" && await translateWithEasydict(text, run)) return;
+    } catch (_) { /* Script errors and URLs can contain selected text. */ }
+    if (currentRun(run)) showToast(operation === "bob.translate"
+        ? t("Unable to call Bob. Check Automation permission.", "無法呼叫 Bob，請檢查自動化權限")
+        : t("Unable to open Easydict", "無法開啟 Easydict"));
 }
 
 function lookupInDictionary(text) {
@@ -1058,9 +1355,23 @@ function closeShortcutPreview(win) {
     try { win.destroy(); } catch (_) {}
 }
 
-function invalidateShortcutOutput() {
-    state.shortcutRun++;
+function invalidateShortcutOutput(id) {
+    if (id !== undefined && id !== state.runningActionId) return;
+    state.actionGeneration++;
+    state.runningActionId = null;
+    state.replacement?.cancel();
     closeShortcutPreview(state.shortcutPreview?.win);
+}
+
+function beginActionRun(id, name, output, session) {
+    invalidateShortcutOutput();
+    state.runningActionId = id;
+    return { id, name, output, session, settings: state.settings, generation: state.actionGeneration,
+        before: output === "copy" || output === "replace" ? pasteboardChangeCount() : null };
+}
+
+function currentRun(run) {
+    return run.generation === state.actionGeneration && run.settings === state.settings && run.settings.actionEnabled[run.id];
 }
 
 function shortcutExcerpt(text) {
@@ -1101,17 +1412,102 @@ function showShortcutPreview(name, text, reason) {
         win.show();
     } catch (_) {
         closeShortcutPreview(win);
-        showToast(t("Unable to preview shortcut result", "無法預覽捷徑結果"));
+        showToast(t("Unable to preview result", "無法預覽結果"));
     }
 }
 
-async function runMacShortcut(shortcutItem, text) {
-    const { id, output = "copy" } = shortcutItem;
-    const settings = state.settings;
-    if (!settings.enabledShortcuts.includes(shortcutItem) || !settings.actionEnabled.shortcuts) return;
-    invalidateShortcutOutput();
-    const run = state.shortcutRun;
-    const before = output === "copy" ? pasteboardChangeCount() : null;
+function originalSelection(session) {
+    const { targetApp, selection, text } = session;
+    try {
+        if (!selection || !hs.permissions.checkAccessibility() || !hs.permissions.checkEventPosting() ||
+            !isCaptureTargetActive(targetApp) || appPID(targetApp) !== selection.pid ||
+            appPID(hs.application.frontmost()) !== selection.pid) return false;
+        const element = hs.ax.focusedElement();
+        // AX may return a fresh wrapper for the same field.
+        if (!element?.isEqualToElement(selection.element) || element.attributeValue("AXSelectedText") !== text) return false;
+        const range = element.attributeValue("AXSelectedTextRange");
+        return range?.location === selection.location && range.length === selection.length;
+    } catch (_) { return false; }
+}
+
+function unchangedBoard(count) {
+    return !state.fallbackPollTimer && Number.isSafeInteger(count) && count >= 0 && pasteboardChangeCount() === count;
+}
+
+function guardedReplace(run, text) {
+    let timer, restore, pasted = false;
+    const canPaste = count => currentRun(run) && originalSelection(run.session) && unchangedBoard(count);
+    function cancel() {
+        if (state.replacement !== pending) return;
+        state.replacement = null;
+        try { timer?.stop(); } catch (_) {}
+        restore?.();
+        if (!pasted && currentRun(run)) showShortcutPreview(run.name, text,
+            t("Cannot verify selection, permissions or clipboard. Not replaced.", "無法確認原選字、輔助使用與事件輸入權限或剪貼簿，未替換。"));
+    }
+    const pending = { cancel };
+    state.replacement = pending;
+    try {
+        if (!canPaste(run.before)) return cancel();
+        const temporary = writeTemporaryText(text, () => canPaste(run.before));
+        // Another copy can precede the post-write count. Only claim a single change.
+        if (!Number.isSafeInteger(temporary?.writtenCount) || temporary.writtenCount !== run.before + 1) return cancel();
+        restore = temporary;
+        timer = hs.timer.doAfter(0.05, () => {
+            if (state.replacement !== pending) return;
+            try {
+                // A read can race another copy of the same text. Verify ownership last.
+                if (hs.pasteboard.readString() !== text || !canPaste(restore.writtenCount)) return cancel();
+                if (hs.eventtap.keyStroke(["cmd"], "v", run.session.targetApp) === false) return cancel();
+                pasted = true;
+                timer = hs.timer.doAfter(0.24, cancel);
+            } catch (_) { cancel(); }
+        });
+    } catch (_) { cancel(); }
+}
+
+function deliverActionResult(run, text) {
+    if (!currentRun(run)) return;
+    if (run.output === "ignore" || typeof text !== "string" || !text.trim()) {
+        showToast(run.shortcutId ? t("Shortcut completed", "捷徑執行完成") : t("No text returned", "轉換結果為空白"));
+        return;
+    }
+    if (run.output === "replace") return guardedReplace(run, text);
+    let reason;
+    if (run.output === "copy") {
+        if (state.builtInRestore || state.pendingPastes) {
+            reason = t("Paste in progress. Not copied.", "正在貼上，未自動複製。");
+        } else if (state.fallbackPollTimer) {
+            reason = t("Reading a new selection. Not copied.", "正在讀取新選字，未自動複製。");
+        } else if (!unchangedBoard(run.before)) {
+            reason = t("Clipboard changed or unavailable. Not copied.", "剪貼簿已變更或無法確認，未自動複製。");
+        } else if (copyResult(text)) {
+            showToast(run.shortcutId ? t("Shortcut result copied", "已複製捷徑結果") : t("Result copied", "已複製轉換結果"));
+            return;
+        } else reason = t("Copy failed. Try again below.", "複製失敗，請按下方按鈕重試。");
+    }
+    showShortcutPreview(run.name, text, reason);
+}
+
+async function runTransform(action, ctx) {
+    if (!state.settings.customActions.includes(action) || !state.settings.actionEnabled[action.id]) return;
+    const run = beginActionRun(action.id, action.name, action.output, ctx.session);
+    try {
+        deliverActionResult(run, await transformText(action.operation, ctx.text));
+    } catch (_) {
+        if (currentRun(run)) showToast(action.operation === "urlDecode"
+            ? t("Invalid URL encoding", "網址文字編碼無效") : t("Text conversion failed", "文字轉換失敗"));
+    }
+}
+
+async function runMacShortcut(action, ctx) {
+    const { shortcutId: id, output } = action;
+    const available = () => id && state.settings.customActions.includes(action) && state.settings.actionEnabled[action.id] &&
+        action.shortcutId === id && action.output === output && (!state.scannedShortcuts || state.scannedShortcuts.has(id));
+    if (!available()) return;
+    const run = beginActionRun(action.id, action.name, output, ctx.session);
+    run.shortcutId = id;
+    const { text } = ctx;
     // Success is text, failures are numeric AppleScript codes, never the raw error (which may echo input).
     const script = `
         try
@@ -1133,8 +1529,7 @@ async function runMacShortcut(shortcutItem, text) {
     try {
         res = await hs.osascript.applescript(script);
     } catch (_) { /* Handled below, after checking whether this run is still current. */ }
-    if (run !== state.shortcutRun || settings !== state.settings || !settings.actionEnabled.shortcuts ||
-        !settings.enabledShortcuts.includes(shortcutItem) || (shortcutItem.output || "copy") !== output) return;
+    if (!currentRun(run) || !available()) return;
     if (!res?.success || typeof res.result === "number") {
         const code = res?.success ? res.result : Number(/\((-?\d+)\)\s*$/.exec(res?.raw || "")?.[1]);
         if (code === -128) return;
@@ -1143,23 +1538,7 @@ async function runMacShortcut(shortcutItem, text) {
             : t("Shortcut failed. Try scanning again.", "捷徑執行失敗，請嘗試重新掃描。"), 2.6);
         return;
     }
-    const result = res.result;
-    if (output === "ignore" || typeof result !== "string" || !result.trim()) {
-        showToast(t("Shortcut completed", "捷徑執行完成"));
-        return;
-    }
-    let reason;
-    if (output === "copy") {
-        if (state.fallbackPollTimer) {
-            reason = t("Reading a new selection. Not copied.", "正在讀取新選字，未自動複製。");
-        } else if (!Number.isFinite(before) || pasteboardChangeCount() !== before) {
-            reason = t("Clipboard changed or unavailable. Not copied.", "剪貼簿已變更或無法確認，未自動複製。");
-        } else if (copyResult(result)) {
-            showToast(t("Shortcut result copied", "已複製捷徑結果"));
-            return;
-        } else reason = t("Copy failed. Try again below.", "複製失敗，請按下方按鈕重試。");
-    }
-    showShortcutPreview(shortcutItem.name, result, reason);
+    deliverActionResult(run, res.result);
 }
 
 function revealInFinder(pathStr) {
@@ -1200,28 +1579,41 @@ function copyAsMarkdownAction(session) {
 }
 
 function pastePlainTextAction(targetApp) {
+    // This built-in reads the source before it requests its own temporary write.
+    state.replacement?.cancel();
     const plain = hs.pasteboard.readString();
     if (plain === null || plain === undefined || plain.length === 0) {
         showToast(t("Clipboard has no text", "剪貼簿目前沒有文字"));
         return;
     }
-    const restoreIfUnchanged = writeTemporaryText(plain);
-    if (!restoreIfUnchanged) return;
-    sendKeyToApp(["cmd"], "v", targetApp, 0.05);
-    hs.timer.doAfter(0.28, restoreIfUnchanged);
+    replaceSelection(plain, targetApp);
 }
 
 // ---------------------------------------------------------------------------
 // Selection Capture (AX API + Optional Clipboard Fallback)
 // ---------------------------------------------------------------------------
 
-function readSelectionViaAX() {
+function captureSelectionIdentity(element, targetApp, text) {
+    try {
+        if (!state.settings.customActions.some(item => item.output === "replace" && state.settings.actionEnabled[item.id])) return null;
+        const pid = appPID(targetApp);
+        const range = element.attributeValue("AXSelectedTextRange");
+        if (pid && appPID(hs.application.frontmost()) === pid && Number.isSafeInteger(range?.location) &&
+            range.location >= 0 && range.length === text.length && element.attributeValue("AXSelectedText") === text &&
+            hs.permissions.checkAccessibility() && hs.permissions.checkEventPosting()) {
+            return { pid, element, location: range.location, length: range.length };
+        }
+    } catch (_) { /* Unsupported AX attributes leave the original selection unverified. */ }
+    return null;
+}
+
+function readSelectionViaAX(targetApp) {
     try {
         const el = hs.ax.focusedElement();
         if (!el) return null;
         const text = el.attributeValue("AXSelectedText");
         if (typeof text === "string" && text.trim().length > 0) {
-            return text;
+            return { text, selection: captureSelectionIdentity(el, targetApp, text) };
         }
     } catch (_) {}
     return null;
@@ -1267,10 +1659,10 @@ function captureSelection(pos, allowClipboardFallback, callback, downPos, target
         return;
     }
 
-    const axText = readSelectionViaAX();
+    const ax = readSelectionViaAX(targetApp);
     if (!isCaptureTargetActive(targetApp)) return;
-    if (axText) {
-        callback({ text: axText, html: null, targetApp, pos });
+    if (ax) {
+        callback({ ...ax, html: null, targetApp, pos });
         return;
     }
 
@@ -1300,6 +1692,8 @@ function captureSelection(pos, allowClipboardFallback, callback, downPos, target
         return;
     }
 
+    // Don't snapshot temporary replacement text as the user's clipboard during Cmd+C polling.
+    state.replacement?.cancel();
     const savedItems = snapshotPasteboard();
     const beforeCount = hs.pasteboard.changeCount;
     if (!isCaptureTargetActive(targetApp)) return;
@@ -1437,60 +1831,12 @@ function buildSingleActionMenuItem(id, ctx) {
                 fn: () => pastePlainTextAction(targetApp),
             };
 
-        case "bob":
-            return {
-                title: t("Bob Translate", "Bob 翻譯"),
-                icon: actionIcon(id),
-                shortcut: "B",
-                fn: () => translateWithBob(text),
-            };
-
-        case "easydict":
-            return {
-                title: t("Easydict Translate", "Easydict 翻譯"),
-                icon: actionIcon(id),
-                shortcut: "E",
-                fn: () => translateWithEasydict(text),
-            };
-
         case "dictionary":
             return {
                 title: t("Dictionary", "字典查詢"),
                 icon: actionIcon(id),
                 shortcut: "D",
                 fn: () => lookupInDictionary(text),
-            };
-
-        case "douban":
-            return {
-                title: t("Douban Search", "豆瓣搜尋"),
-                icon: actionIcon(id),
-                fn: () =>
-                    hs.urlevent.openURL(
-                        "https://www.douban.com/search?q=" + encodeQuery(text.trim())
-                    ),
-            };
-
-        case "douban_movie":
-            return {
-                title: t("Douban Movie", "豆瓣電影搜尋"),
-                icon: actionIcon(id),
-                fn: () =>
-                    hs.urlevent.openURL(
-                        "https://search.douban.com/movie/subject_search?search_text=" +
-                            encodeQuery(text.trim())
-                    ),
-            };
-
-        case "douban_book":
-            return {
-                title: t("Douban Book", "豆瓣讀書搜尋"),
-                icon: actionIcon(id),
-                fn: () =>
-                    hs.urlevent.openURL(
-                        "https://search.douban.com/book/subject_search?search_text=" +
-                            encodeQuery(text.trim())
-                    ),
             };
 
         case "zh_convert":
@@ -1579,28 +1925,26 @@ function buildSingleActionMenuItem(id, ctx) {
             };
         }
 
-        case "shortcuts": {
-            const enabled = Array.isArray(state.settings.enabledShortcuts)
-                ? state.settings.enabledShortcuts
-                : [];
-            if (enabled.length === 0) return null;
-            return {
-                title: t("macOS Shortcuts", "macOS 捷徑"),
-                icon: actionIcon(id),
-                menu: enabled.map((sc) => ({
-                    title: sc.name,
-                    fn: () => runMacShortcut(sc, text),
-                })),
-            };
-        }
-
         default:
             return null;
     }
 }
 
 function currentActionMap() {
-    return new Map(getActionDefs(state.settings).map(def => [def.id, def]));
+    return new Map(getActionDefs(state.settings, ACTION_DEFS, state.scannedShortcuts).map(def => [def.id, def]));
+}
+
+function buildActionItem(def, ctx) {
+    if (def.group !== "custom") return buildSingleActionMenuItem(def.id, ctx);
+    if (def.type === "shortcut" && !def.unavailable) return { title: actionLabel(def), icon: def.icon(), fn: () => runMacShortcut(def.action, ctx) };
+    if (def.type === "search") return customSearchItem(def, ctx.text);
+    if (def.type === "app") {
+        const { operation } = def.action;
+        return { title: `${APP_OPERATIONS[operation].name} · ${actionLabel(def)}`, icon: def.icon(),
+            fn: () => runAppAction(def.action, ctx.text) };
+    }
+    if (def.type === "transform") return { title: actionLabel(def), icon: def.icon(), fn: () => runTransform(def.action, ctx) };
+    return null;
 }
 
 function customSearchItem(def, text) {
@@ -1678,7 +2022,7 @@ function buildPopupMenu(session) {
         for (const id of order) {
             const def = definitions.get(id);
             if (!def || enabledMap[id] === false) continue;
-            const item = def.group === "custom" ? customSearchItem(def, text) : buildSingleActionMenuItem(id, ctx);
+            const item = buildActionItem(def, ctx);
             if (!item) continue;
             if (pins.includes(id)) pinned.set(id, item);
             else remaining.push({ def, item });
@@ -1951,6 +2295,8 @@ function closePreferencesWindow(destroy = false) {
         return;
     }
     const window = state.prefsWindow;
+    state.prefsSpare?.win.destroy();
+    state.prefsSpare = null;
     state.prefsWindow = null;
     state.prefsView = null;
     try {
@@ -1979,6 +2325,74 @@ function readTextFileUTF8(filePath) {
     return hs.osascript.javascript(script).then((res) =>
         res && res.success && typeof res.result === "string" ? res.result : null
     );
+}
+
+// Check metadata first, then bound the read itself in case the file grows.
+function readActionPackFile(filePath) {
+    const script = `
+        ObjC.import("Foundation");
+        const path = ${JSON.stringify(filePath)};
+        const attributes = $.NSFileManager.defaultManager.attributesOfItemAtPathError(path, null);
+        let raw = null;
+        if (ObjC.unwrap(attributes.objectForKey($.NSFileType)) === "NSFileTypeRegular" &&
+            ObjC.unwrap(attributes.objectForKey($.NSFileSize)) <= ${PACK_LIMIT}) {
+            const file = $.NSFileHandle.fileHandleForReadingAtPath(path);
+            try {
+                const data = file.readDataOfLength(${PACK_LIMIT + 1});
+                if (data.length <= ${PACK_LIMIT}) raw = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding));
+            } finally { file.closeFile; }
+        }
+        raw;
+    `;
+    return hs.osascript.javascript(script).then(res => res?.success ? res.result : null);
+}
+
+async function actionPackFile(ids, isCurrent) {
+    const win = state.prefsWindow;
+    const title = ids ? t("Export Actions", "匯出動作") : t("Import Actions", "匯入動作");
+    const choose = ids ? `choose file name with prompt "${title}" default name "actions.popmenu.json"`
+        : `choose file with prompt "${title}"`;
+    const script = `
+        activate
+        try
+            set f to ${choose}
+            return POSIX path of f
+        on error number -128
+            return ""
+        end try
+    `;
+    const canceled = { ok: false, canceled: true };
+    const failed = { ok: false, error: t("Cannot read or write this file. Use UTF-8 JSON up to 1 MiB.", "無法讀寫檔案。請使用不超過 1 MiB 的 UTF-8 JSON。") };
+    let raw;
+    if (ids) {
+        const actions = state.settings.customActions.filter(item => ids.includes(item.id));
+        if (actions.length !== ids.length) return canceled;
+        try { raw = serializeActionPack(actions); }
+        catch (_) { return { ok: false, error: t("Check action fields, 100-action and 1 MiB limits.", "請確認動作欄位及 100 筆、1 MiB 上限。") }; }
+    }
+    setPrefsWindowLevel("normal");
+    try {
+        const result = await runAppleScriptSubprocess(script);
+        if (!result.success) return failed;
+        const path = result.result;
+        if (!path || !isCurrent()) return canceled;
+        if (/\.shortcut$/i.test(path)) return { ok: false, error: t("Open .shortcut files in the macOS Shortcuts app.", "請在 macOS「捷徑」App 加入 .shortcut 檔。") };
+        if (ids) return await writeTextFileUTF8(path, raw) ? { ok: true, fileName: path.split("/").pop() } : failed;
+        const text = await readActionPackFile(path);
+        if (!isCurrent()) return canceled;
+        if (typeof text !== "string") return failed;
+        const parsed = parseActionPack(text);
+        if (parsed.ok) return parsed;
+        if (parsed.error === "shortcut") return { ok: false, error: t(
+            "Pack contains macOS shortcuts. Use Add Action for shortcuts and export other actions separately.",
+            "此動作包含 macOS 捷徑。請在「新增動作」加入本機捷徑，其他動作請另行匯出。") };
+        const at = parsed.index === undefined ? "" : ` · actions[${parsed.index}]`;
+        return { ok: false, error: t("Invalid action pack. Use Backup & Updates for settings.", "動作包格式錯誤。設定備份請到「備份與更新」匯入。") + at };
+    } catch (_) { return failed; }
+    finally {
+        if (win === state.prefsWindow) setPrefsWindowLevel("floating");
+        if (win === state.prefsWindow && isCurrent()) reactivateHammerspoon();
+    }
 }
 
 function setPrefsWindowLevel(level) {
@@ -2024,7 +2438,8 @@ function runAppleScriptSubprocess(script) {
     });
 }
 
-function exportSettingsToFile() {
+function exportSettingsToFile(isCurrent) {
+    const window = state.prefsWindow;
     const promptText = t("Export PopMenu Preferences", "匯出 PopMenu 偏好設定");
     const script = `
         activate
@@ -2048,7 +2463,7 @@ function exportSettingsToFile() {
                 };
             }
             const filePath = String(res.result || "").trim();
-            if (!filePath) {
+            if (!filePath || !isCurrent()) {
                 return { ok: false, canceled: true, settings: state.settings };
             }
             const json = JSON.stringify(state.settings, null, 2);
@@ -2062,8 +2477,8 @@ function exportSettingsToFile() {
         })
         .catch((err) => ({ ok: false, error: t("Export failed: ", "匯出失敗：") + err, settings: state.settings }))
         .finally(() => {
-            setPrefsWindowLevel("floating");
-            reactivateHammerspoon();
+            if (window === state.prefsWindow) setPrefsWindowLevel("floating");
+            if (isCurrent()) reactivateHammerspoon();
         });
 }
 
@@ -2112,17 +2527,20 @@ function importSettingsFromFile(isCurrent) {
                 if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
                     return { ok: false, error: t("Settings file is not a valid JSON object", "設定檔內容不是有效的 JSON 物件"), settings: state.settings };
                 }
+                if (parsed.format === "popmenu-actions") {
+                    return { ok: false, error: t("A popmenu-actions file is not a settings backup.", "popmenu-actions 動作包不是設定備份。") };
+                }
                 const knownKeys = new Set(Object.keys(createDefaultSettings()));
+                knownKeys.add("customSearches");
+                knownKeys.add("enabledShortcuts");
                 const hasKnownKey = Object.keys(parsed).some((k) => knownKeys.has(k));
                 if (!hasKnownKey) {
                     return { ok: false, error: t("No recognized PopMenu settings keys found", "找不到可識別的 PopMenu 設定欄位"), settings: state.settings };
                 }
-                if (parsed.customSearches !== undefined) {
-                    const { invalidIndexes } = normalizeCustomSearches(parsed.customSearches);
-                    if (!Array.isArray(parsed.customSearches) || invalidIndexes.length) {
-                        const at = invalidIndexes.length ? `[${invalidIndexes[0]}]` : "";
-                        return { ok: false, error: t("Invalid customSearches", "無效的 customSearches") + at };
-                    }
+                const { field, invalidIndexes } = normalizeCustomActions(parsed);
+                if (parsed[field] !== undefined && (!Array.isArray(parsed[field]) || invalidIndexes.length)) {
+                    const at = invalidIndexes.length ? `[${invalidIndexes[0]}]` : "";
+                    return { ok: false, error: t("Invalid ", "無效的 ") + field + at };
                 }
                 if (parsed.pinnedActionIds !== undefined && (!Array.isArray(parsed.pinnedActionIds) ||
                     parsed.pinnedActionIds.some(id => typeof id !== "string" || !id.trim()))) {
@@ -2136,13 +2554,16 @@ function importSettingsFromFile(isCurrent) {
                         return { ok: false, error: t("Invalid enabledShortcuts", "無效的 enabledShortcuts") };
                     }
                     const invalid = parsed.enabledShortcuts.findIndex(item =>
-                        item?.output !== undefined && !SHORTCUT_OUTPUTS.includes(item.output));
+                        item?.output !== undefined && !LEGACY_SHORTCUT_OUTPUTS.includes(item.output));
                     if (invalid >= 0) return { ok: false, error: t("Invalid ", "無效的 ") + `enabledShortcuts[${invalid}].output` };
                 }
                 const imported = mergeSettings(parsed);
+                if (!persistSettings(imported)) {
+                    return { ok: false, error: t("Could not save settings.", "無法儲存設定。"), settings: state.settings };
+                }
                 invalidateShortcutOutput();
                 state.settings = imported;
-                saveSettings();
+                if (pendingMigration.delete(imported)) notifyMigration();
                 if (!state.settings.enabled) hideBadge();
                 rebuildBadgeAppearance(false);
                 refreshStatusBar();
@@ -2185,7 +2606,7 @@ const PREFERENCE_KEYS = new Set([
 
 function createPreferencesController(deps) {
     const currentState = deps.state;
-    const actionDefs = () => getActionDefs(currentState.settings, deps.actionDefs);
+    const actionDefs = () => getActionDefs(currentState.settings, deps.actionDefs, currentState.scannedShortcuts);
     const knownAction = id => currentState.settings.actionOrder.includes(id);
     const persist = deps.saveSettings;
     const makeDefaults = deps.defaults;
@@ -2229,73 +2650,102 @@ function createPreferencesController(deps) {
 
     function setActionEnabled(id, enabled) {
         if (!knownAction(id)) return currentState.settings;
-        if (id === "shortcuts" && !enabled) deps.invalidateShortcutOutput?.();
+        if (enabled && currentState.settings.customActions.some(item => item.id === id && item.type === "shortcut" && !item.shortcutId)) return currentState.settings;
+        if (!enabled && id.startsWith("custom:")) deps.invalidateShortcutOutput?.(id);
         currentState.settings.actionEnabled[id] = !!enabled;
         return save();
     }
 
     function moveAction(id, delta) {
-        if (!knownAction(id)) return currentState.settings;
-        const order = [...currentState.settings.actionOrder];
+        const settings = currentState.settings;
+        if (!knownAction(id) || !Number.isInteger(delta) || !delta) return settings;
+        const { actionOrder, pinnedActionIds: pins } = settings;
+        const pinned = pins.includes(id);
+        const order = pinned ? [...pins] : actionOrder.filter(key => !pins.includes(key));
         const index = order.indexOf(id);
-        const target = index + Number(delta || 0);
-        if (index >= 0 && target >= 0 && target < order.length && target !== index) {
-            const [item] = order.splice(index, 1);
-            order.splice(target, 0, item);
-            currentState.settings.actionOrder = order;
-            save();
+        const target = index + delta;
+        if (target < 0 || target >= order.length) return settings;
+        order.splice(index, 1);
+        order.splice(target, 0, id);
+        if (pinned) settings.pinnedActionIds = order;
+        else {
+            // Keep each pin's slot for when it returns to the ordinary list.
+            let next = 0;
+            settings.actionOrder = actionOrder.map(key => pins.includes(key) ? key : order[next++]);
         }
-        return currentState.settings;
-    }
-
-    function enableAllActions() {
-        for (const id of currentState.settings.actionOrder) currentState.settings.actionEnabled[id] = true;
         return save();
     }
 
-    function saveAction(id) {
-        save();
+    function enableAllActions() {
+        const { actionOrder, actionEnabled, customActions } = currentState.settings;
+        for (const id of actionOrder) actionEnabled[id] = true;
+        for (const item of customActions) if (item.type === "shortcut" && !item.shortcutId) actionEnabled[item.id] = false;
+        return save();
+    }
+
+    function saveCustomAction(input) {
+        const settings = currentState.settings;
+        const actions = settings.customActions;
+        let id = input?.id;
+        const existing = actions.find(item => item.id === id);
+        if (id !== undefined && !existing) return { ok: false, error: "missing" };
+        if (existing && input.type !== existing.type) return { ok: false, error: "type" };
+        const names = builtInNames(deps.actionDefs);
+        if (existing && typeof input.name === "string" && existing.name === input.name.trim() && LEGACY_SEARCH_NAMES.has(existing.name.toLowerCase())) {
+            names.delete(existing.name.toLowerCase());
+        }
+        for (const item of actions) if (item !== existing) names.add(item.name.toLowerCase());
+        const result = validateCustomAction(input, names);
+        if (!result.ok) return result;
+        const { action } = result;
+        if (action.type === "shortcut" && !action.shortcutId) return { ok: false, error: "shortcut" };
+        const changes = { customActions: [...actions] };
+        if (existing) {
+            if (Object.keys(action).every(key => existing[key] === action[key])) return { ok: true, id };
+            changes.customActions[actions.indexOf(existing)] = { id, ...action };
+        } else {
+            id = nextCustomId(settings);
+            changes.customActions.push({ id, ...action });
+            changes.actionOrder = [...settings.actionOrder, id];
+            changes.actionEnabled = { ...settings.actionEnabled, [id]: true };
+        }
+        try {
+            if (!deps.persistSettings({ ...settings, ...changes })) return { ok: false, error: "save" };
+        } catch (_) { return { ok: false, error: "save" }; }
+        Object.assign(settings, changes);
+        if (existing) deps.invalidateShortcutOutput?.(id);
+        if (pendingMigration.delete(settings)) notifyMigration();
         return { ok: true, id };
     }
 
-    function saveCustomSearch(input) {
+    function removeCustomActions(ids) {
         const settings = currentState.settings;
-        const searches = settings.customSearches;
-        const name = typeof input?.name === "string" ? input.name.trim() : "";
-        let id = input?.id;
-        const existing = searches.find(item => item.id === id);
-        if (id !== undefined && !existing) return { ok: false, error: "missing" };
-        const names = builtInNames(deps.actionDefs);
-        if (existing?.name === name && LEGACY_SEARCH_NAMES.has(name.toLowerCase())) names.delete(name.toLowerCase());
-        for (const item of searches) if (item !== existing) names.add(item.name.toLowerCase());
-        const error = searchNameError(name, names);
-        if (error) return { ok: false, error };
-        const { urlTemplate } = input;
-        const result = validateSearchTemplate(urlTemplate);
-        if (!result.ok) return result;
-        if (existing) {
-            if (existing.name === name && existing.urlTemplate === urlTemplate) return { ok: true, id };
-            Object.assign(existing, { name, urlTemplate });
-        } else {
-            let number = 1;
-            while (settings.actionEnabled[`custom:${number}`] !== undefined) number++;
-            id = `custom:${number}`;
-            searches.push({ id, name, urlTemplate });
-            settings.actionOrder.push(id);
-            settings.actionEnabled[id] = true;
-        }
-        return saveAction(id);
+        if (!Array.isArray(ids) || !ids.length) return { ok: false, error: "missing" };
+        const removing = new Set(ids);
+        const keep = id => !removing.has(id);
+        const customActions = settings.customActions.filter(item => keep(item.id));
+        if (settings.customActions.length - customActions.length !== ids.length) return { ok: false, error: "missing" };
+        const changes = {
+            customActions,
+            actionOrder: settings.actionOrder.filter(keep),
+            pinnedActionIds: settings.pinnedActionIds.filter(keep),
+            actionEnabled: { ...settings.actionEnabled },
+        };
+        for (const id of ids) delete changes.actionEnabled[id];
+        try {
+            if (!deps.persistSettings({ ...settings, ...changes })) return { ok: false, error: "save" };
+        } catch (_) { return { ok: false, error: "save" }; }
+        // Unrelated in-flight conversions retain their settings and action identities.
+        Object.assign(settings, changes);
+        for (const id of ids) deps.invalidateShortcutOutput?.(id);
+        if (pendingMigration.delete(settings)) notifyMigration();
+        deps.refreshStatusBar();
+        return { ok: true, count: ids.length };
     }
 
-    function removeCustomSearch(id) {
-        const settings = currentState.settings;
-        const index = settings.customSearches.findIndex(item => item.id === id);
-        if (index < 0) return { ok: false, error: "missing" };
-        settings.customSearches.splice(index, 1);
-        settings.actionOrder = settings.actionOrder.filter(value => value !== id);
-        settings.pinnedActionIds = settings.pinnedActionIds.filter(value => value !== id);
-        delete settings.actionEnabled[id];
-        return saveAction(id);
+    function removeCustomAction(id) {
+        const result = removeCustomActions([id]);
+        return result.ok ? { ok: true, id } : result;
     }
 
     function setActionPinned(id, pinned) {
@@ -2305,18 +2755,8 @@ function createPreferencesController(deps) {
         if (pinned && pins.length >= MAX_PINS) return { ok: false, error: "limit" };
         if (pinned) pins.push(id);
         else pins.splice(pins.indexOf(id), 1);
-        return saveAction(id);
-    }
-
-    function movePinnedAction(id, delta) {
-        const pins = currentState.settings.pinnedActionIds;
-        const index = pins.indexOf(id);
-        if (index < 0 || ![-1, 1].includes(delta) || index + delta < 0 || index + delta >= pins.length) {
-            return { ok: false, error: "move" };
-        }
-        pins.splice(index, 1);
-        pins.splice(index + delta, 0, id);
-        return saveAction(id);
+        save();
+        return { ok: true, id };
     }
 
     function resetPreferences() {
@@ -2360,62 +2800,61 @@ function createPreferencesController(deps) {
         }
     }
 
-    function setShortcutMode(id, name, mode) {
-        id = typeof id === "string" ? id.trim() : "";
-        name = typeof name === "string" ? name.trim() : "";
-        if (!id || !name || (mode !== "off" && !SHORTCUT_OUTPUTS.includes(mode))) {
-            return { ok: false, error: "shortcut" };
-        }
-        const list = currentState.settings.enabledShortcuts;
-        const index = list.findIndex(item => item.id === id);
-        if (mode === "off") {
-            if (index < 0) return { ok: true };
-            list.splice(index, 1);
-        } else {
-            const next = shortcutSetting(id, name, mode);
-            if (index < 0) list.push(next);
-            else {
-                if (list[index].name === name && list[index].output === next.output) return { ok: true };
-                list[index] = next;
-            }
-        }
-        save();
-        return { ok: true };
-    }
-
     function syncShortcutNames(shortcuts) {
         const names = new Map(shortcuts.map(item => [item.id, item.name]));
+        currentState.scannedShortcuts = names;
         let changed = false;
-        for (const item of currentState.settings.enabledShortcuts) {
-            const name = names.get(item.id);
-            if (name && name !== item.name) {
-                item.name = name;
+        for (const item of currentState.settings.customActions) {
+            if (item.type !== "shortcut" || !item.shortcutId) continue;
+            const name = names.get(item.shortcutId);
+            if (!name) deps.invalidateShortcutOutput?.(item.id);
+            else if (name !== item.shortcutName) {
+                item.shortcutName = name;
                 changed = true;
             }
         }
         if (changed) save();
     }
 
+    function commitActionImport(plan, decisions = []) {
+        const result = applyActionImport(currentState.settings, plan, decisions);
+        if (!result.ok || !(result.counts.added || result.counts.updated)) return result;
+        try {
+            if (!deps.persistSettings(result.settings)) return { ok: false, error: "save" };
+        } catch (_) { return { ok: false, error: "save" }; }
+        deps.invalidateShortcutOutput?.();
+        if (pendingMigration.delete(currentState.settings)) notifyMigration();
+        currentState.settings = result.settings;
+        deps.refreshStatusBar();
+        return result;
+    }
+
     return {
+        planActionImport: pack => planActionImport(currentState.settings, pack),
+        previewActionImport: (plan, decisions) => applyActionImport(currentState.settings, plan, decisions),
+        commitActionImport,
         getPreferencesSnapshot: () => ({
             settings: currentState.settings,
             actionDefs: actionDefs(),
             maxPins: MAX_PINS,
+            appOperations: APP_OPERATIONS,
+            transformNames: TRANSFORM_NAMES,
+            transformOutputs: TRANSFORM_OUTPUTS,
+            shortcutOutputs: SHORTCUT_OUTPUTS,
             openccPath: deps.openccPath(),
             currentVersion: deps.currentVersion,
         }),
         setPreference,
-        saveCustomSearch,
-        removeCustomSearch,
+        saveCustomAction,
+        removeCustomAction,
+        removeCustomActions,
         setActionPinned,
-        movePinnedAction,
         setActionEnabled,
         moveAction,
         enableAllActions,
         resetPreferences,
         listRunningApps,
         loadRunningAppIcon,
-        setShortcutMode,
         syncShortcutNames,
     };
 }
@@ -2425,6 +2864,7 @@ function createLivePreferencesController() {
         state,
         actionDefs: ACTION_DEFS,
         saveSettings,
+        persistSettings,
         defaults: createDefaultSettings,
         invalidateShortcutOutput,
         hideBadge,
@@ -2453,7 +2893,6 @@ function preferencesScreen(frame) {
 // Fonts and stack dimensions are fixed at build time. Keep the old window until
 // its replacement is ready, and ignore delayed completions from retired views.
 function buildPreferencesWindow(layout, navigation) {
-    const old = state.prefsWindow;
     const win = hs.ui.window(layout.frame)
         .titled(true).windowTitle(t("PopMenu Preferences", "PopMenu 偏好設定"))
         .closable(true).miniaturizable(true).allowResize(true).allowKeyboardFocus(true).level("floating");
@@ -2467,16 +2906,22 @@ function buildPreferencesWindow(layout, navigation) {
             hasEventWatcher: () => !!state.eventTap,
             screenForFrame: preferencesScreen,
             scanShortcuts: scanInputShortcuts,
+            readActionPack: isCurrent => actionPackFile(null, isCurrent),
+            exportActionPack: actionPackFile,
             exportSettings: exportSettingsToFile,
             importSettings: importSettingsFromFile,
             checkUpdateNow: checkForUpdates,
+            switchPage: page => {
+                if (state.prefsWindow !== win) return;
+                const next = { ...layout, frame: win.getFrame() };
+                showPreferencesPage(next, { ...page, entering: true });
+            },
             relayout: (page) => {
                 if (state.prefsWindow !== win) return;
                 const position = win.getFrame();
                 const next = preferencesLayout(preferencesScreen(position), state.settings.actionOrder.length, state.settings, position);
                 if (next.key === layout.key) return false;
-                buildPreferencesWindow(next, page);
-                state.prefsWindow.show();
+                showPreferencesPage(next, page);
                 return true;
             },
         }, layout, navigation);
@@ -2484,22 +2929,38 @@ function buildPreferencesWindow(layout, navigation) {
         win.destroy();
         throw error;
     }
-    state.prefsWindow = win;
-    state.prefsView = view;
-    old?.destroy();
+    return { win, view };
+}
+
+// At most two native trees per layout. Retire both when fixed dimensions change.
+function showPreferencesPage(layout, page) {
+    const current = { win: state.prefsWindow, view: state.prefsView };
+    const sameLayout = current.view?.layoutKey === layout.key;
+    const cached = sameLayout && (current.view.tab === page.tab ? current : state.prefsSpare);
+    const target = cached || buildPreferencesWindow(layout, page);
+    if (!sameLayout) {
+        closePreferencesWindow(true);
+    } else if (target !== current) {
+        current.win.hide();
+        state.prefsSpare = current;
+    }
+    state.prefsWindow = target.win;
+    state.prefsView = target.view;
+    if (cached) {
+        // A file picker may have lowered this page before it was hidden.
+        setPrefsWindowLevel("floating");
+        const frame = target.win.getFrame();
+        if (["x", "y", "w", "h"].some(key => frame[key] !== layout.frame[key])) target.win.setFrame(layout.frame);
+        target.view.activate(page);
+    }
+    updatePrefsWindowTitle();
+    target.win.show();
 }
 
 function openPreferencesWindow() {
     const position = state.prefsWindow?.getFrame();
     const layout = preferencesLayout(preferencesScreen(position), state.settings.actionOrder.length, state.settings, position);
-    if (state.prefsView?.layoutKey !== layout.key) {
-        buildPreferencesWindow(layout);
-    } else {
-        state.prefsView.resetTransient();
-        if (position.x !== layout.frame.x || position.y !== layout.frame.y) state.prefsWindow.setFrame(layout.frame);
-    }
-    updatePrefsWindowTitle();
-    state.prefsWindow.show();
+    showPreferencesPage(layout, { tab: "actions", entering: true });
 
     try {
         const hsApp = hs.application.matchingBundleID("net.tenshu.Hammerspoon-2");
@@ -2670,6 +3131,7 @@ function buildQuickToggleSubmenu() {
         .map((def) => ({
             title: actionLabel(def),
             checked: enabledMap[def.id] !== false,
+            disabled: def.type === "shortcut" && !def.action.shortcutId,
             fn: () => {
                 if (state.settings.actionEnabled !== enabledMap || !Object.hasOwn(enabledMap, def.id)) return;
                 createLivePreferencesController().setActionEnabled(def.id, enabledMap[def.id] === false);
@@ -2930,6 +3392,7 @@ function init() {
 
 function start() {
     stop();
+    state.scannedShortcuts = null;
     state.settings = loadSettings();
     checkRequiredPermissions();
 
@@ -3046,5 +3509,6 @@ const spoon = {
 
 module.exports = spoon;
 if (typeof process !== "undefined" && process.env.NODE_TEST_CONTEXT) {
-    module.exports.__test = { createPreferencesController, buildSearchURL };
+    module.exports.__test = { createPreferencesController, createLivePreferencesController, buildSearchURL, transformText,
+        parseActionPack, serializeActionPack, planActionImport, applyActionImport };
 }

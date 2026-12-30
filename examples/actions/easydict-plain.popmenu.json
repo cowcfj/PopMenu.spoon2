@@ -1,0 +1,12 @@
+{
+  "format": "popmenu-actions",
+  "schemaVersion": 2,
+  "actions": [
+    {
+      "type": "app",
+      "name": "Easydict 翻譯",
+      "operation": "easydict.query",
+      "prepare": []
+    }
+  ]
+}

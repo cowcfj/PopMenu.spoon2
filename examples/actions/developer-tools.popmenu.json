@@ -1,0 +1,9 @@
+{
+  "format": "popmenu-actions",
+  "schemaVersion": 1,
+  "name": "開發工具搜尋",
+  "actions": [
+    { "type": "search", "name": "GitHub Code", "urlTemplate": "https://github.com/search?q={text}&type=code" },
+    { "type": "search", "name": "MDN", "urlTemplate": "https://developer.mozilla.org/en-US/search?q={text}" }
+  ]
+}

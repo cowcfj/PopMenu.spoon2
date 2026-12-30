@@ -1,4 +1,4 @@
-// Fixed rows share a window. Only the action viewport scrolls; General pages its lists.
+// Both native pages share one layout. Only the action viewport scrolls; General pages its lists.
 function preferencesLayout(screen, actionCount, settings = {}, position) {
     // AppKit can abort the host on NaN. HSRect fields need not be own properties.
     if (!screen || ![screen.x, screen.y, screen.w, screen.h].every(Number.isFinite) || screen.w <= 16 || screen.h <= 16) {
@@ -6,21 +6,32 @@ function preferencesLayout(screen, actionCount, settings = {}, position) {
     }
     const size = settings.uiFontSize || 14;
     const density = settings.uiDensity || "auto";
-    const chrome = 196;
-    const available = screen.h - 16 - chrome;
+    const sidebar = 48 + Math.max(12, size - 1) * (settings.language === "zh-Hant" ? 8 : 12);
+    const w = Math.min(screen.w - 16, sidebar + 746 + (size - 14) * 28);
+    const sidebarWidth = Math.min(sidebar, Math.max(150, w - 650));
+    const contentWidth = Math.max(1, w - sidebarWidth - 1);
+    const stacked = contentWidth < 600;
+    const chrome = stacked ? 228 : 196;
+    // Limit the number of live native rows even on a large display.
+    const available = Math.min(screen.h - 16, density === "auto" ? 730 : 840) - chrome;
     const compact = Math.max(28, size + 12);
-    const pitch = density === "standard" ? 38 : density === "compact" ? compact
-        : Math.max(34, Math.min(38, Math.floor(available / Math.max(8, actionCount))));
-    const lines = Math.max(5, Math.min(Math.max(8, actionCount), Math.floor(available / pitch)));
+    // Reserve the section heading and break without resizing when a pin changes.
+    const desired = Math.max(8, (density === "auto" ? Math.min(10, actionCount) : actionCount) + 2);
+    const pitch = stacked ? (density === "compact" ? 56 : 64)
+        : density === "standard" ? 38 : density === "compact" ? compact
+            : Math.max(34, Math.min(38, Math.floor(available / desired)));
+    const lines = Math.max(5, Math.min(desired, density === "compact" ? 17 : 16, Math.floor(available / pitch)));
     const gap = Math.min(8, pitch - 24);
     const rowHeight = pitch - gap;
-    const w = Math.min(screen.w - 16, 746 + (size - 14) * 28);
     const h = chrome + lines * pitch;
     const origin = (start, total, extent, old) => Math.max(start, Math.min(start + total - extent,
         Number.isFinite(old) ? old : Math.round(start + (total - extent) / 2)));
     const x = origin(screen.x, screen.w, w, position?.x);
     const y = origin(screen.y, screen.h, h, position?.y);
-    return { frame: { x, y, w, h }, columns: 1, lines, gap, rowHeight, key: [w, h, lines, gap, rowHeight, size, density].join(":") };
+    return {
+        frame: { x, y, w, h }, columns: 1, sidebarWidth, contentWidth, stacked,
+        lines, gap, rowHeight, key: [w, h, sidebarWidth, contentWidth, lines, gap, rowHeight, size, density].join(":"),
+    };
 }
 
 function createPreferencesView(window, controller, commands = {}, layout, navigation = {}) {
@@ -28,60 +39,84 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const size = initial.settings.uiFontSize;
     const density = initial.settings.uiDensity;
     layout = layout || preferencesLayout(window.getFrame(), initial.actionDefs.length, initial.settings);
-    const { lines, gap, rowHeight } = layout;
+    const { lines, gap, rowHeight, stacked } = layout;
+    // The fixed heading always occupies one line. Only a visible section break
+    // may use the extra line in auto density.
+    const actionLimit = density === "auto" ? Math.min(10, lines - 1) : lines - 1;
+    function visibleSlots(offset) {
+        return actionLimit < lines - 1 && offset <= breakIndex && breakIndex < offset + actionLimit
+            ? actionLimit + 1 : actionLimit;
+    }
+    let breakIndex = -1;
     let definitions;
     let actionCount = initial.actionDefs.length;
-    const sections = {
-        appearance: ["Window & Language", "語言與視窗", "globe"],
-        badge: ["Badge & Trigger", "浮動按鈕與觸發", "paintpalette"],
-        pins: ["Menu & Pins", "選單與釘選", "pin"],
-        customSearches: ["Custom Searches", "自訂搜尋", "magnifyingglass"],
-        shortcuts: ["macOS Shortcuts", "macOS 捷徑", "square.stack.3d.up"],
-        exclusions: ["Excluded Apps", "排除 App", "app.badge"],
-        backup: ["Backup & Updates", "備份與更新", "arrow.triangle.2.circlepath"],
+    const sidebarItems = {
+        actions: ["Actions & Order", "動作與排序"],
+        appearance: ["Interface & Language", "介面與語言"],
+        badge: ["Floating Badge", "浮動按鈕"],
+        customActions: ["Custom Actions & Search", "自訂動作與搜尋"],
+        exclusions: ["Excluded Apps", "排除 App"],
+        backup: ["Backup & Updates", "備份與更新"],
     };
+    const sidebarKey = () => tab === "actions" ? "actions" : section;
+
+    // A native set invalidates layout even when the value is unchanged. Keep the
+    // cache local to this window; callbacks must still be rebound on every render.
+    const rendered = new WeakMap();
+    function update(signal, value) {
+        if (rendered.get(signal) === value) return;
+        signal.set(value);
+        rendered.set(signal, value);
+    }
+
     const heading = hs.ui.string("");
     const status = hs.ui.string("");
     const hint = hs.ui.string("");
     const track = [], insertionLines = [];
-    let shown = false, geometry, measureTimer, drag, wheel = 0, lastWheel = 0, dragHint = "";
+    let shown = false, geometry, measureTimer, drag, dragHint = "";
+    let useScrollButtons = false;
     let hovered = "", pinnedHelp = "", actionItems = [], actionSummary = "";
+    let actionSlots = [], pinnedHeader, otherHeader;
     let actionOffset = navigation.actionOffset || 0;
     let notice = "";
 
-    const scanSummary = hs.ui.string("");
-    const listRule = HSColor.hex("#00000000");
-    const listTitle = hs.ui.string("");
     const rows = [];
     const dark = hs.hostinfo?.interfaceStyle?.() === "dark";
     const accent = dark ? "#126BCD" : "#0863CC";
     const neutral = dark ? "#404650" : "#E4EAF2";
     const ink = dark ? "#F1F4FA" : "#20324A";
+    const surfaces = {
+        canvas: dark ? "#1C1C1E" : "#F5F5F7",
+        sidebar: dark ? "#2C2C2E" : "#ECECEF",
+        group: dark ? "#2C2C2E" : "#FFFFFF",
+        row: dark ? "#323236" : "#FAFAFB",
+        selected: accent,
+        divider: dark ? "#52525A" : "#D8D8DE",
+        muted: dark ? "#A8A8B0" : "#667085",
+    };
     const labelFont = HSFont.system(size);
     const controlFont = HSFont.system(Math.max(12, size - 1), "medium");
-    let tabs, toolbar, previous, next, enableAll, reset;
-    let { tab = "actions", section = "", pageIndex = 0, query = "", shortcuts = null, scanFailed = false } = navigation;
+    let sidebarButtons, toolbar, modes, modeHelp, previous, next, enableAll, reset;
+    const tab = navigation.tab || "actions";
+    let { section = "", pageIndex = 0, query = "" } = navigation;
+    let category = navigation.category || "actions";
     let generation = 0;
-    // An in-flight scan never replaces the last completed result or error.
-    let scanning = false;
+    let sharing = null;
     function clearHelp() {
         hovered = pinnedHelp = "";
         showHint();
     }
     function showHint() {
-        const scanError = section === "shortcuts" && scanFailed && !scanning
-            ? t("Scan failed. Check Automation access to Shortcuts Events for Hammerspoon 2.",
-                "掃描失敗，請確認 Hammerspoon 2 的「自動化 → Shortcuts Events」權限。") : "";
-        hint.set(dragHint || hovered || pinnedHelp || scanError || notice);
+        update(hint, dragHint || hovered || pinnedHelp || notice);
     }
     function invalidate() {
         generation++;
-        scanning = false;
         cancelDrag();
         clearHelp();
     }
     function retire() {
         shown = false;
+        sharing = null;
         resetGeometry();
         invalidate();
     }
@@ -117,119 +152,97 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         ];
     }
 
-    function listHeader(settings, rowCount) {
-        if (section === "pins") {
-            const count = settings.pinnedActionIds.length;
-            const total = `${count}/${initial.maxPins}`;
-            return [
-                withHelp(choices(settings, t("Selection Menu", "選取選單"), "menuMode", [["full", t("Full", "完整")], ["compact", t("Compact", "精簡")]]),
-                    "Compact shows pins (or the first 3 available single actions), then smart matches. Other single actions go in More Actions.",
-                    "精簡模式先列可見釘選，沒有時改列前三個可用普通單項，再列符合的智慧動作。其餘單項收入「更多動作」。"),
-                count >= initial.maxPins ? { label: t("Unpin an action first.", "已達上限，請先取消釘選。") }
-                    : rowItem(t("Pin Action…", "釘選動作…"), t("Pin", "釘選"), () => chooseAction(false)),
-                { divider: true },
-                withHelp({ heading: t(`Pinned Actions (${total})`, `已釘選動作（${total}）`) },
-                    `Up to ${initial.maxPins} pins, ordered independently. Disabled pins keep their slots. Smart actions need a match.`,
-                    `最多釘選 ${initial.maxPins} 項，排序獨立。停用仍佔名額，智慧動作只在選字符合時顯示。`),
-            ];
-        }
-        if (section === "shortcuts") return shortcutHeader(settings, rowCount);
-        if (section === "exclusions") return exclusionHeader(settings.autoBadgeExcludedApps.length);
-        if (section !== "customSearches") return [];
-        const count = settings.customSearches.length;
-        return [
-            rowItem(t("Add Search…", "新增搜尋…"), t("Add", "新增"), () => editSearch()),
-            rowItem(t("Delete Search…", "刪除搜尋…"), count ? t("Delete", "刪除") : "", count ? () => chooseAction(true) : null),
-            { divider: true },
-            { heading: t(`Custom Searches (${count})`, `自訂搜尋（${count}）`) },
-        ];
+    function categoryItems(settings) {
+        return settings.customActions.filter(item => (item.type === "search") === (category === "searches"));
     }
 
-    function pinRows(settings) {
-        const pins = settings.pinnedActionIds;
-        if (!pins.length) return [{ label: t("No pinned actions yet", "尚未釘選動作") }];
-        return pins.map((id, i) => {
-            const def = definitions.get(id);
-            const suffix = settings.actionEnabled[id] === false ? t(" · Disabled", " · 已停用") : "";
-            const move = delta => {
-                controller.movePinnedAction(id, delta);
-                pageIndex = Math.floor((i + delta) / (lines - 4));
-                refresh();
-            };
-            return rowItem(t(def.label, def.labelZh || def.label) + suffix, t("Unpin", "取消釘選"), () => {
-                controller.setActionPinned(id, false);
-                refresh();
-            }, i > 0 ? "↑" : "", () => move(-1), i < pins.length - 1 ? "↓" : "", () => move(1));
-        });
+    function categoryHeader(settings) {
+        const total = settings.customActions.length;
+        const searches = settings.customActions.filter(item => item.type === "search").length;
+        return { label: t("Category", "分類"), groupHeader: true, options: [
+            ["actions", `${t("Actions", "自訂動作")} (${total - searches})`],
+            ["searches", `${t("Search", "自訂搜尋")} (${searches})`],
+        ].map(([key, title]) => ({
+            title, selected: category === key,
+            select() {
+                if (category === key) return;
+                category = key;
+                endSharing();
+            },
+        })) };
     }
 
-    function shortcutHeader(settings, count) {
-        const configured = settings.enabledShortcuts.length;
-        let summary = t("Not scanned", "尚未掃描");
-        if (scanning) summary = t("Scanning…", "掃描中…");
-        else if (scanFailed) summary = shortcuts ? t("Scan failed · Last result", "掃描失敗 · 上次結果") : t("Scan failed", "掃描失敗");
-        else if (shortcuts) summary = t(`Found ${shortcuts.length} input shortcut(s)`, `本次找到 ${shortcuts.length} 個`);
-        const status = summary + t(` · ${configured} enabled`, ` · 已啟用 ${configured} 個`);
-        const scanLabel = scanning || shortcuts || scanFailed ? t("Rescan", "重新掃描") : t("Scan", "掃描");
-        return [
-            rowItem(t("Scan input shortcuts", "掃描可接收輸入的捷徑"), scanLabel, scanShortcuts),
-            { summary: status },
-            { divider: true },
-            withHelp({ heading: t(`Shortcuts (${count})`, `捷徑（${count}）`), output: t("Output result mode", "輸出結果方式") },
-                "Copy: copy if safe, otherwise preview. Preview: choose whether to copy. Ignore: run and discard output. Off: remove from menu.",
-                "複製：無法安全複製時改用預覽。預覽：自行決定是否複製。忽略：執行但不取用結果。關閉：從選單移除。"),
-        ];
-    }
-
-    function shortcutRows(settings) {
-        const labels = { off: t("Off", "關閉"), copy: t("Copy", "複製"), preview: t("Preview", "預覽"), ignore: t("Ignore", "忽略") };
-        const descriptions = {
-            off: t("Remove this shortcut from PopMenu.", "從 PopMenu 移除此捷徑。"),
-            copy: t("Copy text; preview if the clipboard changed or is unverified, writing failed, or a new selection is being read.", "嘗試複製文字；剪貼簿變動、無法確認、寫入失敗或正在讀取新選字時改用預覽。"),
-            preview: t("Show a preview and let you decide whether to copy.", "顯示預覽，由你決定是否複製。"),
-            ignore: t("Run the shortcut without using its result.", "執行捷徑但不取用結果。"),
+    function selectionHeader(settings) {
+        const { selected } = sharing;
+        const count = selected.size;
+        const hasShortcut = settings.customActions.some(item => selected.has(item.id) && item.type === "shortcut");
+        const toggleAll = all => {
+            invalidate();
+            selected.clear();
+            if (all) for (const item of categoryItems(settings)) selected.add(item.id);
+            refresh("");
         };
-        const enabled = new Map(settings.enabledShortcuts.map(item => [item.id, item.output || "copy"]));
-        const found = new Set((shortcuts || []).map(item => item.id));
-        const items = settings.enabledShortcuts.concat((shortcuts || []).filter(item => !enabled.has(item.id)));
-        return items.map(({ id, name }) => {
-            const mode = enabled.get(id) || "off";
-            const missing = shortcuts && !scanning && !scanFailed && !found.has(id);
-            const suffix = missing ? t(" · Not found", " · 未找到") : "";
-            return rowItem(name + suffix, labels[mode], () => {
-                const request = beginDialog();
-                const options = Object.entries(labels).map(([value, label]) => ({
-                    mode: value,
-                    text: (value === mode ? "✓ " : "") + label,
-                    subText: descriptions[value],
-                }));
-                const chooser = hs.chooser.create().setChoices(options);
-                chooser.searchSubText = true;
-                chooser.placeholder = t(`Output result mode: ${name}`, `輸出結果方式：${name}`);
-                chooser.onSelect = choice => {
-                    if (request !== generation || settings !== controller.getPreferencesSnapshot().settings) return;
-                    invalidate();
-                    if (!choice || choice.mode === mode) return;
-                    controller.setShortcutMode(id, name, choice.mode);
-                    refresh();
-                };
-                chooser.show();
-            });
-        });
+        return [
+            categoryHeader(settings),
+            rowItem(t(`${count} selected`, `已選 ${count} 項`), t("Cancel", "取消"), endSharing),
+            pairedRow(t("This category", "目前分類"), t("Select All", "全選"), () => toggleAll(true),
+                t("Deselect All", "取消全選"), () => toggleAll(false)),
+            pairedRow(hasShortcut ? t("Share shortcuts in the Shortcuts app", "請在「捷徑」App 分享捷徑") : t("Selected items", "已選項目"),
+                count && !hasShortcut ? t("Export", "匯出所選") : "", () => confirmExport([...selected]),
+                count ? t("Delete", "刪除所選") : "", () => confirmDelete(categoryItems(settings).filter(a => selected.has(a.id)))),
+        ];
+    }
+
+    function listHeader(settings) {
+        if (section === "exclusions") return exclusionHeader(settings.autoBadgeExcludedApps.length);
+        if (section !== "customActions") return [];
+        const canExport = settings.customActions.some(item => item.type !== "shortcut");
+        if (sharing?.plan) return [
+            { ...pairedRow(t("Review Import", "匯入預覽"), t("Cancel", "取消"), endSharing, t("Apply", "套用"), commitImport), groupHeader: true },
+            { label: importSummary(sharing.preview.counts) },
+        ];
+        if (sharing?.scoped) return selectionHeader(settings);
+        if (sharing?.selected) return [pairedRow(t(`${sharing.selected.size} selected`, `已選 ${sharing.selected.size} 項`),
+            t("Cancel", "取消"), endSharing, sharing.selected.size ? t("Save…", "儲存…") : "", () => confirmExport([...sharing.selected]))];
+        const search = category === "searches";
+        const visible = categoryItems(settings).length;
+        const title = search ? t("Custom Searches", "自訂搜尋") : t("Custom Actions", "自訂動作");
+        return [
+            categoryHeader(settings),
+            pairedRow(t("Manage", "管理"), search ? t("Add Search", "新增搜尋") : t("Add Action", "新增動作"),
+                () => editCustomAction(search ? { type: "search" } : {}), visible ? t("Select", "選取") : "", () => {
+                    invalidate(); sharing = { selected: new Set(), scoped: true }; refresh("");
+                }),
+            pairedRow(t("Action Packs", "動作包"), t("Import", "匯入"), () => packDialog(), canExport ? t("Export", "匯出") : "", () => {
+                invalidate(); sharing = { selected: new Set() }; pageIndex = 0; refresh("");
+            }),
+            { heading: `${title} (${visible})` },
+        ];
     }
 
     function settingsRows(settings) {
-        if (!section) {
-            return Object.entries(sections).map(([key, [en, zh, symbol]]) => ({
-                ...rowItem(t(en, zh), t(cellWidth < preferredWidth ? "Open…" : "Configure…", "設定…"), () => openSection(key)), symbol,
-            }));
-        }
-        if (section === "pins") return pinRows(settings);
-        if (section === "shortcuts") return shortcutRows(settings);
-        if (section === "customSearches") {
-            if (!settings.customSearches.length) return [{ label: t("No custom searches yet", "尚未新增自訂搜尋") }];
-            return settings.customSearches.map(item => rowItem(`${item.name} · ${definitions.get(item.id).desc}`,
-                t("Edit…", "編輯…"), () => editSearch(item)));
+        if (section === "customActions") {
+            if (sharing?.plan) return sharing.preview.rows.map(importRow);
+            const items = sharing?.selected && !sharing.scoped ? settings.customActions.filter(item => item.type !== "shortcut") : categoryItems(settings);
+            if (!items.length) return [{ label: category === "searches" ? t("No searches yet", "尚未新增自訂搜尋") : t("No custom actions yet", "尚未新增自訂動作") }];
+            return items.map(item => {
+                const kind = item.type === "search" ? "" : item.type === "app" ? "App · "
+                    : item.type === "shortcut" ? t("macOS Shortcut · ", "macOS 捷徑 · ") : t("Text Transform · ", "文字轉換 · ");
+                const label = `${item.name} · ${kind}${actionDescription(definitions.get(item.id))}`;
+                if (!sharing?.selected) return { label, options: [
+                    { title: t("Edit…", "編輯…"), select: () => editCustomAction(item) },
+                    ...(item.type === "shortcut" ? [] : [{ title: t("Share", "分享"), select: () => confirmExport([item.id]) }]),
+                    { title: t("Delete", "刪除"), select: () => confirmDelete([item]) },
+                ] };
+                const { selected } = sharing;
+                const checked = selected.has(item.id);
+                return rowItem(label, checked ? t("✓ Selected", "✓ 已選") : t("Select", "選取"), () => {
+                    invalidate();
+                    if (checked) selected.delete(item.id);
+                    else selected.add(item.id);
+                    refresh("");
+                });
+            });
         }
         if (section === "exclusions") {
             const ids = settings.autoBadgeExcludedApps || [];
@@ -247,8 +260,8 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 withHelp(choices(settings, t("Interface Density", "介面密度"), "uiDensity", [
                     ["auto", t("Auto", "自動")], ["standard", t("Standard", "標準")], ["compact", t("Compact", "緊湊")],
                 ]),
-                    "Compact density reduces row spacing here. It does not change the selection menu in Menu & Pins.",
-                    "「緊湊」只縮小偏好設定的列距，不影響「選單與釘選」的精簡模式。"),
+                    "Compact density only reduces row spacing. Choose the selection menu mode in Actions & Order.",
+                    "「緊湊」只縮小偏好設定的列距，不影響「動作與排序」的精簡模式。"),
                 withHelp(choices(settings, t("Chinese Converter", "簡繁轉換引擎"), "zhConverterEngine", [["auto", t("Auto", "自動")], ["opencc", "OpenCC"], ["macos", "macOS"]]),
                     "Auto prefers OpenCC, then macOS. Selecting OpenCC shows a warning if it is unavailable.",
                     "自動模式優先使用 OpenCC，找不到時改用 macOS；指定 OpenCC 而無法使用時會提示。"),
@@ -283,7 +296,27 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 rowItem(t("Check for Updates…", "檢查更新…"), t("Check", "檢查"), () => runCommand("checkUpdateNow")),
             ],
         };
-        return pages[section] || [];
+        const makeGroup = (id, title, description, items) => [
+            { groupId: id, heading: title, description },
+            ...items.map(item => ({ ...item, groupId: id })),
+        ];
+        const groupedPages = {
+            appearance: [
+                ...makeGroup("interface", t("Interface", "介面"), t("Language, text size and density", "語言、文字大小與密度"), pages.appearance.slice(0, 3)),
+                ...makeGroup("window", t("Window & Menu", "視窗與選單"), t("Menu bar visibility", "選單列顯示方式"), [pages.appearance[4]]),
+                ...makeGroup("conversion", t("Text Conversion", "文字轉換"), t("Chinese conversion engine", "簡繁轉換引擎"), [pages.appearance[3]]),
+            ],
+            badge: [
+                ...makeGroup("behavior", t("Behavior", "行為"), t("When the floating badge appears", "浮動按鈕何時出現"), pages.badge.slice(0, 2)),
+                ...makeGroup("badgeAppearance", t("Button Appearance", "按鈕外觀"), t("Color, icon and preview", "配色、圖示與預覽"), [pages.badge[2], pages.badge[3], pages.badge[6]]),
+                ...makeGroup("timing", t("Timing", "時間"), t("Hover and auto-hide timing", "懸停與自動隱藏時間"), [pages.badge[4], pages.badge[5]]),
+            ],
+            backup: [
+                ...makeGroup("backup", t("Backup", "備份"), t("Export or import PopMenu settings", "匯出或匯入 PopMenu 設定"), pages.backup.slice(0, 2)),
+                ...makeGroup("updates", t("Updates", "更新"), t("Choose how PopMenu checks for updates", "選擇 PopMenu 檢查更新的方式"), pages.backup.slice(2)),
+            ],
+        };
+        return groupedPages[section];
     }
 
     function setStatus(message) {
@@ -293,39 +326,37 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         }
     }
 
-    function beginDialog() {
-        const request = ++generation;
-        if (scanning) {
-            scanning = false;
-            refresh();
-        }
-        return request;
-    }
-
-    async function scanShortcuts() {
+    async function chooseShortcut(onSelect) {
         const request = ++generation;
         const { settings } = controller.getPreferencesSnapshot();
-        scanning = true;
-        refresh();
+        const current = () => request === generation && section === "customActions" && settings === controller.getPreferencesSnapshot().settings;
+        setStatus(t("Scanning…", "掃描中…"));
         let result;
         try { result = await commands.scanShortcuts(); }
         catch (_) { result = null; }
-        if (request !== generation || section !== "shortcuts" || settings !== controller.getPreferencesSnapshot().settings) return;
-        scanning = false;
-        scanFailed = !result?.ok;
-        if (!scanFailed) {
-            shortcuts = result.shortcuts;
-            controller.syncShortcutNames(shortcuts);
-            pageIndex = 0;
-        }
-        refresh();
+        if (!current()) return;
+        if (!result?.ok) return setStatus(t("Scan failed. Check Automation → Shortcuts Events.", "掃描失敗，請確認「自動化 → Shortcuts Events」權限。"));
+        const { shortcuts } = result;
+        controller.syncShortcutNames(shortcuts);
+        refresh("");
+        if (!shortcuts.length) return setStatus(t("No shortcuts accepting input found.", "找不到可接收輸入的捷徑。"));
+        const chooser = hs.chooser.create().setChoices(shortcuts.map(({ id, name }) => ({ text: name, subText: id })));
+        chooser.searchSubText = true;
+        chooser.placeholder = t("Choose Shortcut · Check the ID", "選擇捷徑 · 請核對 ID");
+        chooser.onSelect = choice => {
+            if (!current()) return;
+            invalidate();
+            const selected = shortcuts.find(item => item.id === choice?.subText);
+            if (selected) onSelect(selected);
+        };
+        chooser.show();
     }
 
     async function runCommand(name) {
         const request = ++generation;
         try {
-            const result = name === "importSettings"
-                ? await commands.importSettings(() => request === generation)
+            const result = name === "importSettings" || name === "exportSettings"
+                ? await commands[name](() => request === generation)
                 : await commands[name]?.();
             if (request !== generation) return;
             let message = result?.fileName || "";
@@ -337,9 +368,19 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         }
     }
 
-    function openSection(next) {
+    function openSidebar(key) {
         invalidate();
-        section = next;
+        const nextTab = key === "actions" ? "actions" : "general";
+        if (nextTab !== tab) {
+            commands.switchPage({ tab: nextTab, section: key === "actions" ? "" : key, query, actionOffset });
+            return;
+        }
+        section = key === "actions" ? "" : key;
+        if (section === "customActions") {
+            const { customActions } = controller.getPreferencesSnapshot().settings;
+            category = customActions.length && customActions.every(item => item.type === "search") ? "searches" : "actions";
+        }
+        sharing = null;
         pageIndex = 0;
         notice = "";
         if (section === "backup" && initial.currentVersion) {
@@ -348,9 +389,136 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         refresh();
     }
 
-    function editSearch(item = {}) {
+    function actionDescription(def) {
+        return t(def.desc, def.descZh || def.desc);
+    }
+
+    function pairedRow(label, left, onLeft, right, onRight) {
+        return { label, options: [{ title: left, select: onLeft }, { title: right, select: right ? onRight : null }] };
+    }
+
+    function endSharing(message = "") {
+        invalidate();
+        sharing = null;
+        pageIndex = 0;
+        refresh(message);
+    }
+
+    function confirmExport(ids) {
+        const request = ++generation;
+        hs.ui.dialog(t("Check URLs for private parameters before sharing.", "分享前請確認網址不含私人參數。"))
+            .buttons([t("Export", "匯出"), t("Cancel", "取消")]).onButton(index => {
+                if (request !== generation) return;
+                invalidate();
+                if (!index) packDialog(ids);
+            }).show();
+    }
+
+    async function packDialog(ids) {
+        const request = ++generation;
+        const current = () => request === generation && section === "customActions";
+        setStatus(ids ? t("Opening save dialog…", "正在開啟儲存對話框…") : t("Opening file picker…", "正在開啟選檔對話框…"));
+        const result = ids ? await commands.exportActionPack(ids, current) : await commands.readActionPack(current);
+        if (!current()) return;
+        if (!result.ok) return setStatus(result.error || t("Canceled", "已取消"));
+        if (ids) return endSharing(result.fileName);
+        startPreview(result.pack);
+    }
+
+    function startPreview(pack, message = "") {
+        invalidate();
+        const plan = controller.planActionImport(pack);
+        sharing = { plan, preview: plan, decisions: [] };
+        pageIndex = 0;
+        refresh(message);
+    }
+
+    function importSummary({ added, updated, skipped }) {
+        return t(`${added} added · ${updated} updated · ${skipped} skipped`,
+            `新增 ${added} · 更新 ${updated} · 略過 ${skipped}`);
+    }
+
+    function importError(error) {
+        if (error === "stale") return startPreview(sharing.plan.pack,
+            t("Settings changed. Review again before applying.", "設定已變更，請重新檢視後再套用。"));
+        setStatus(error === "save" ? t("Could not save. Nothing was imported.", "無法儲存，尚未匯入任何動作。")
+            : t("Check the name or conflicting decisions.", "請檢查動作名稱或衝突的選項。"));
+    }
+
+    function commitImport() {
+        invalidate();
+        const result = controller.commitActionImport(sharing.plan, sharing.decisions);
+        if (!result.ok) return importError(result.error);
+        endSharing(importSummary(result.counts));
+    }
+
+    function importRow(row) {
+        const { action, conflict, mode, index, existing } = row;
+        const labels = { add: t("Add", "新增"), skip: t("Skip", "略過"), update: t("Update", "更新"),
+            rename: t("Rename…", "改名新增…") };
+        const conflicts = { reserved: t("Reserved", "內建名稱"), identical: t("Identical", "已存在"),
+            name: t("Same name", "同名"), content: t("Same content", "內容相同"), type: t("Different type", "類型不同"),
+            pack: t("Pack conflict", "包內同名") };
+        const app = action.type === "app" && initial.appOperations[action.operation];
+        const detail = action.type === "search" ? `${t("Search", "搜尋")} · ${action.urlTemplate.split("/")[2].split("?")[0]}`
+            : app ? `App · ${app.name}` : `${t("Transform", "轉換")} · ${t(...initial.transformNames[action.operation])}`;
+        const summary = [action.name, conflicts[conflict], detail, action.output && t(...initial.shortcutOutputs[action.output])].filter(Boolean).join(" · ");
+        const previous = existing && (existing.shortcutName || existing.urlTemplate || existing.operation);
+        const help = previous ? `${summary} · ${t("Current", "目前")}：${previous}` : summary;
+        function showDetails() {
+            const steps = action.prepare.map(step => t(...initial.transformNames[step]));
+            const destination = app.id === "bob" ? t("Bob Translate", "Bob 翻譯") : t("Easydict Query", "Easydict 查詢");
+            const message = [steps.concat(destination).join(" → "),
+                t(`Your selection is sent to ${app.name}. Translation services depend on its settings.`,
+                    `選字會交給 ${app.name}；翻譯服務依 App 設定而定。`),
+                app.id === "bob" && t("macOS may request Automation access to Bob.", "macOS 可能要求自動化控制 Bob 的權限。")];
+            hs.ui.dialog(message.filter(Boolean).join("\n\n")).buttons([t("OK", "好")]).onButton(() => {}).show();
+        }
+        return { ...rowItem(summary, labels[mode], () => {
+            const request = ++generation;
+            const modes = ["skip", row.canAdd && "add", row.canUpdate && "update", "rename"].filter(Boolean);
+            const chooser = hs.chooser.create().setChoices(modes.map(value => ({ value, text: labels[value], subText: help })));
+            chooser.placeholder = action.name;
+            chooser.onSelect = choice => {
+                if (request !== generation) return;
+                invalidate();
+                if (!modes.includes(choice?.value)) return;
+                const apply = decision => {
+                    const decisions = sharing.decisions.slice();
+                    decisions[index] = decision;
+                    const preview = controller.previewActionImport(sharing.plan, decisions);
+                    if (!preview.ok) return importError(preview.error);
+                    sharing = { plan: sharing.plan, decisions, preview };
+                    refresh("");
+                };
+                const decision = { mode: choice.value };
+                if (choice.value !== "rename") return apply(decision);
+                const rename = ++generation;
+                hs.ui.textPrompt(t("New action name", "新動作名稱")).defaultText(action.name)
+                    .buttons([t("Add", "新增"), t("Cancel", "取消")]).onButton((button, name) => {
+                        if (rename !== generation) return;
+                        invalidate();
+                        if (button === 0) apply({ ...decision, name });
+                    }).show();
+            };
+            chooser.show();
+        }, app ? t("Details", "詳情") : "", app ? showDetails : null), help };
+    }
+
+    function editCustomAction(item = {}) {
         const draft = { ...item };
-        const { settings } = controller.getPreferencesSnapshot();
+        const { settings, transformNames, transformOutputs, shortcutOutputs } = controller.getPreferencesSnapshot();
+        const example = "香港 Travel ↔ %E9%A6%99%E6%B8%AF%20Travel";
+        const hints = {
+            urlEncode: t(`Encode URL parameter text: ${example}`, `URL Encode：編碼網址參數文字，${example}`),
+            urlDecode: t(`Decode URL parameter text: ${example}`, `URL Decode：還原網址參數文字，${example}`),
+            removeLineBreaks: t("Join lines copied from a PDF: Hello↵world → Hello world", "合併 PDF 複製時的斷行：中↵文 → 中文"),
+            normalizeWhitespace: t("Merge spaces and tabs, keeping paragraphs.", "合併空格與 Tab，保留段落。"),
+            copy: t("Preview if the clipboard has changed.", "若剪貼簿已變更，改為預覽。"),
+            preview: t("Review the result before copying.", "先檢視結果，再決定是否複製。"),
+            ignore: t("Run without using the result.", "執行捷徑但不取用結果。"),
+            replace: t("Replace only a verified selection; otherwise preview.", "只替換可確認的原選字，否則改為預覽。"),
+        };
         const errors = {
             name: t("Use 1–40 characters, not just a dash or control characters.", "請輸入 1–40 個字，不可只用 - 或包含控制字元。"),
             duplicate: t("This name is already in use.", "名稱已被使用。"),
@@ -358,69 +526,114 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             path: t("Remove . or .. path segments, including encoded dots.", "請移除路徑中的 . 或 .. 區段，包括編碼後的點。"),
             placeholder: t("Use {text} once in a path or query value.", "請在路徑或查詢值中使用一次 {text}。"),
         };
-        function prompt(field, error) {
+        function guard(callback) {
             const request = ++generation;
-            const next = field === "name" && !error;
-            const title = field === "name" ? t("Search name", "搜尋名稱")
+            return (...args) => {
+                if (request !== generation || settings !== controller.getPreferencesSnapshot().settings) return;
+                invalidate();
+                if (!item.id || settings.customActions.includes(item)) callback(...args);
+            };
+        }
+        function pick(field, title, labels, next) {
+            const choices = Object.entries(labels).map(([value, label]) => ({
+                value, text: (draft[field] === value ? "✓ " : "") + t(...label), subText: hints[value] || "",
+            }));
+            const chooser = hs.chooser.create().setChoices(choices);
+            chooser.searchSubText = true;
+            chooser.placeholder = title;
+            chooser.onSelect = guard(choice => {
+                if (!choice || !choices.some(option => option.value === choice.value)) return;
+                draft[field] = choice.value;
+                next();
+            });
+            chooser.show();
+        }
+        function save() {
+            const result = controller.saveCustomAction(draft);
+            if (result.ok) {
+                if (!item.id) pageIndex = Math.floor((categoryItems(settings).length - 1) / (lines - listHeader(settings).length));
+                refresh("");
+            } else if (result.error === "save") {
+                const message = t("Could not save settings.", "無法儲存設定。");
+                setStatus(message);
+                const retry = t("Your draft is still here. Retry after fixing the problem.", "編輯內容已保留，請排除問題後重試。");
+                hs.ui.dialog(`${message}\n${retry}`).buttons([t("Retry", "重試"), t("Cancel", "取消")])
+                    .onButton(guard(index => { if (index === 0) save(); })).show();
+            } else if (errors[result.error]) {
+                prompt(["name", "duplicate"].includes(result.error) ? "name" : "urlTemplate", result.error);
+            }
+        }
+        function confirmOutput() {
+            const target = draft.type === "shortcut" ? `${draft.shortcutName} (${draft.shortcutId})` : t(...transformNames[draft.operation]);
+            const summary = `${draft.name}\n${target} → ${t(...shortcutOutputs[draft.output])}`;
+            hs.ui.dialog(summary).buttons([t("Save", "儲存"), t("Cancel", "取消")])
+                .onButton(guard(index => { if (index === 0) save(); })).show();
+        }
+        function prompt(field, error) {
+            const next = field === "name" && !error && draft.type !== "app";
+            const nameTitle = draft.type === "search" ? t("Search name", "搜尋名稱") : t("Action name", "動作名稱");
+            const title = field === "name" ? nameTitle
                 : t("HTTPS URL: use {text} for the selection. Trust the site; do not include secrets.",
                     "HTTPS 網址：用 {text} 代表選字。只用信任的網站，不要填入密鑰。");
             hs.ui.textPrompt(error ? `${errors[error]}\n${title}` : title)
                 .defaultText(draft[field] || "")
                 .buttons([next ? t("Next", "下一步") : t("Save", "儲存"), t("Cancel", "取消")])
-                .onButton((index, text) => {
-                    if (request !== generation || settings !== controller.getPreferencesSnapshot().settings) return;
-                    invalidate();
+                .onButton(guard((index, text) => {
                     if (index !== 0) return;
                     draft[field] = text;
-                    if (next) return prompt("urlTemplate");
-                    const result = controller.saveCustomSearch(draft);
-                    if (result.ok) {
-                        if (!item.id) pageIndex = Math.floor((settings.customSearches.length - 1) / (rows.length - 4));
-                        refresh("");
-                    } else if (errors[result.error]) {
-                        prompt(["name", "duplicate"].includes(result.error) ? "name" : "urlTemplate", result.error);
+                    if (draft.type === "shortcut") {
+                        if (error) return confirmOutput();
+                        return chooseShortcut(selected => {
+                            draft.shortcutName = selected.name;
+                            draft.shortcutId = selected.id;
+                            draft.output = draft.output || "copy";
+                            pick("output", t("Output", "輸出方式"), shortcutOutputs, confirmOutput);
+                        });
                     }
-                }).show();
+                    if (draft.type === "transform") {
+                        if (error) return confirmOutput();
+                        return pick("operation", t("Text Transform", "文字轉換"), transformNames, () =>
+                            pick("output", t("Output", "輸出方式"), transformOutputs, confirmOutput));
+                    }
+                    if (next) return prompt("urlTemplate");
+                    save();
+                })).show();
         }
-        prompt("name");
+        if (item.type) return prompt("name");
+        pick("type", t("Action type", "動作類型"), {
+            shortcut: ["macOS Shortcut", "macOS 捷徑"], transform: ["Text Transform", "文字轉換"],
+        }, () => prompt("name"));
     }
 
-    function chooseAction(deleting) {
-        const request = ++generation;
+    function confirmDelete(items) {
         const { settings } = controller.getPreferencesSnapshot();
-        const ids = deleting ? settings.customSearches.map(item => item.id)
-            : settings.actionOrder.filter(id => !settings.pinnedActionIds.includes(id));
-        const choices = ids.map(id => {
-            const def = definitions.get(id);
-            return { actionId: id, text: t(def.label, def.labelZh || def.label), subText: t(def.desc, def.descZh || def.desc) };
-        });
-        const chooser = hs.chooser.create().setChoices(choices);
-        chooser.searchSubText = true;
-        chooser.placeholder = deleting ? t("Delete Search…", "刪除搜尋…") : t("Pin Action…", "釘選動作…");
-        chooser.onSelect = choice => {
-            if (request !== generation || !ids.includes(choice?.actionId) || settings !== controller.getPreferencesSnapshot().settings) return;
-            const id = choice.actionId;
-            invalidate();
-            if (!deleting) {
-                controller.setActionPinned(id, true);
-                pageIndex = Math.floor((settings.pinnedActionIds.length - 1) / (lines - 4));
-                refresh();
-                return;
-            }
-            const item = settings.customSearches.find(search => search.id === id);
-            if (!item) return;
-            const confirmation = generation;
-            hs.ui.dialog(t(`Delete “${item.name}”?`, `要刪除「${item.name}」嗎？`))
-                .buttons([t("Delete", "刪除"), t("Cancel", "取消")])
+        const snapshot = JSON.stringify(items);
+        const ids = items.map(item => item.id);
+        const total = ids.length;
+        if (!total) return;
+        function review(start) {
+            const request = ++generation;
+            const end = Math.min(start + 6, total);
+            const names = items.slice(start, end).map(item => item.name).join("\n");
+            const title = t(`Delete from PopMenu? ${start + 1}–${end} of ${total}`, `從 PopMenu 刪除？第 ${start + 1}–${end} 項，共 ${total} 項`);
+            hs.ui.dialog(`${title}\n${names}`)
+                .buttons([end < total ? t("Next", "下一頁") : t("Delete", "刪除"), t("Cancel", "取消")])
                 .onButton(index => {
-                    if (confirmation !== generation || settings !== controller.getPreferencesSnapshot().settings) return;
+                    if (request !== generation) return;
                     invalidate();
-                    if (index !== 0 || !settings.customSearches.includes(item)) return;
-                    controller.removeCustomSearch(id);
-                    refresh("");
+                    if (index !== 0) return;
+                    const current = controller.getPreferencesSnapshot().settings;
+                    if (current !== settings || JSON.stringify(items) !== snapshot || !items.every(item => current.customActions.includes(item))) {
+                        return endSharing(t("Actions changed. Select again.", "動作已變更，請重新選取。"));
+                    }
+                    if (end < total) return review(end);
+                    const result = total === 1 ? controller.removeCustomAction(ids[0]) : controller.removeCustomActions(ids);
+                    if (!result.ok) return setStatus(t("Could not save. Nothing was deleted.", "無法儲存，尚未刪除任何項目。"));
+                    sharing = null;
+                    refresh(t(`Deleted: ${total}`, `已刪除 ${total} 項`));
                 }).show();
-        };
-        chooser.show();
+        }
+        review(0);
     }
 
     function chooseRunningApp() {
@@ -465,52 +678,59 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     }
 
     function actionRows(settings) {
-        const ordered = settings.actionOrder.map((id) => definitions.get(id)).filter(Boolean);
+        const pins = settings.pinnedActionIds;
+        const ordered = pins.concat(settings.actionOrder.filter(id => !pins.includes(id)))
+            .map(id => definitions.get(id)).filter(Boolean);
         const search = query.toLowerCase();
         return ordered.flatMap((item, index) => {
             if (search && ![item.id, item.label, item.labelZh, item.desc, item.descZh]
                 .some((text) => typeof text === "string" && text.toLowerCase().includes(search))) return [];
             const enabled = settings.actionEnabled[item.id] !== false;
+            const pinned = index < pins.length;
+            const first = pinned ? 0 : pins.length;
+            const end = pinned ? pins.length : ordered.length;
             const move = delta => moveTo(item.id, index, index + delta);
             return [{
                 label: t(item.label, item.labelZh || item.label),
-                number: String(index + 1), id: item.id, icon: item.icon, enabled,
-                help: item.id === "zh_convert"
-                    ? t("Convert simplified or traditional Chinese. Choose the engine in Window & Language.", "簡體／繁體互轉，可替換或複製。請在「語言與視窗」選擇轉換引擎。")
-                    : item.group === "custom" ? `${t(item.label, item.labelZh)} · ${item.desc}` : t(item.desc, item.descZh || item.desc),
+                number: String(index + 1), id: item.id, icon: item.icon, enabled, index, pinned,
+                iconKey: item.type === "app" ? `custom:app:${item.action.operation}` :
+                    item.group === "custom" ? `custom:${item.type}` : item.id,
+                groupId: pinned ? "pinned" : "other",
+                pinTitle: pinned ? t("Unpin", "取消釘選") : pins.length < initial.maxPins ? t("Pin", "釘選") : "",
+                togglePin() {
+                    if (controller.setActionPinned(item.id, !pinned).ok) refresh(undefined, item.id);
+                },
                 setEnabled(value) {
                     if (enabled === value) return;
+                    if (value && item.type === "shortcut" && !item.action.shortcutId) {
+                        update(hint, t("Bind this shortcut in Custom Actions & Search first.", "請先在「自訂動作與搜尋」綁定捷徑。"));
+                        return;
+                    }
                     controller.setActionEnabled(item.id, value);
                     refresh();
                 },
-                before: !query && index > 0 ? "↑" : "",
+                before: !query && index > first ? "↑" : "",
                 onBefore: () => move(-1),
-                after: !query && index < ordered.length - 1 ? "↓" : "",
+                after: !query && index + 1 < end ? "↓" : "",
                 onAfter: () => move(1),
             }];
         });
     }
 
     function moveTo(id, from, to) {
-        if (query || from === to || to < 0 || to >= actionItems.length) return;
+        const source = actionItems[from];
+        if (query || from === to || source?.id !== id || source.pinned !== actionItems[to]?.pinned) return;
         controller.moveAction(id, to - from);
-        actionOffset = Math.min(to, Math.max(actionOffset, to - lines + 1));
-        refresh();
+        refresh(undefined, id);
     }
 
     function resetNavigation() {
         query = "";
         actionOffset = 0;
-        shortcuts = null;
-        scanFailed = scanning = false;
-    }
-
-    function openTab(name) {
-        tab = name;
-        openSection("");
     }
 
     function searchActions() {
+        cancelWheel();
         if (query) { query = ""; actionOffset = 0; refresh(); return; }
         const request = ++generation;
         hs.ui.textPrompt(t("Search actions", "搜尋動作"))
@@ -525,32 +745,33 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     }
 
     function confirmReset() {
-        const request = beginDialog();
+        const request = ++generation;
         hs.ui.dialog(t("Reset all Preferences to defaults?", "要將所有偏好設定還原為預設值嗎？"))
             .buttons([t("Reset", "重設"), t("Cancel", "取消")])
             .onButton((index) => {
                 if (request !== generation || index !== 0) return;
                 controller.resetPreferences();
                 resetNavigation();
-                openTab(tab);
+                openSidebar(sidebarKey());
             }).show();
     }
 
     // Bind geometry once. Only the title, colors, image and callback change on reorder.
-    function button(width, height = 28, radius = 7, font = controlFont, surface) {
+    function button(width, height = 28, radius = 7, font = controlFont, transparent = false) {
         const label = hs.ui.string("");
-        const fill = surface || HSColor.hex("#00000000");
+        const fill = transparent ? "clear" : HSColor.hex("#00000000");
         const text = HSColor.hex(ink);
         let onClick, lastTitle = "", lastColor = "clear";
-        const press = () => onClick?.();
-        window.button(label).font(font).fill(surface ? "clear" : fill).foregroundColor(text)
+        const press = () => { if (shown) onClick?.(); };
+        window.button(label).font(font).fill(fill).foregroundColor(text)
             .cornerRadius(radius).frame(width ? { w: width, h: height } : { h: height }).onClick(press);
         const render = (title, callback, color = neutral) => {
             onClick = title ? callback : null;
             const background = title ? color : "clear";
             if (background !== lastColor) {
-                fill.set(background);
-                text.set(background === neutral ? ink : background === "#F7B649" ? "#20324A" : "#FFFFFF");
+                if (!transparent) fill.set(background);
+                update(text, background === neutral || background === "clear" ? ink
+                    : background === "#F7B649" ? "#20324A" : "#FFFFFF");
             }
             if ((title || "") !== lastTitle) label.set(title || "");
             lastTitle = title || "";
@@ -563,51 +784,63 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     // A single top layer handles pointer input. Native buttons remain for keyboard and AX.
     function hitStrip(height, cells) {
         window.hstack(() => {
-            for (const [width, press, render] of cells) {
-                if (render) render(width, press);
-                else window.rectangle().fill("#00000004").frame({ w: width, h: height }).onClick(press);
+            for (const [width, press] of cells) {
+                window.rectangle().fill("#00000004").frame({ w: width, h: height }).onClick(press);
             }
         }).spacing(0);
     }
 
-    // Cover only the inner corners of adjacent segments; a lone button keeps all four curves.
+    // Cache only the decorative layer. Text, keyboard/AX buttons and hit targets
+    // stay native; a window has just a few distinct colour/size combinations.
+    const segmentImages = new Map();
+    function segmentImage(width, height, colors) {
+        if (!colors.some(Boolean)) return blank;
+        const key = [width, height, ...colors].join(":");
+        if (segmentImages.has(key)) return segmentImages.get(key);
+        const w = width * colors.length;
+        const canvas = hs.canvas.create({ x: 0, y: 0, w, h: height });
+        try {
+            const parts = [];
+            const rect = (x, y, w, h, fillColor, radius = 0) => parts.push({
+                type: "rectangle", action: "fill", frame: { x, y, w, h }, fillColor,
+                roundedRectRadii: { xRadius: radius, yRadius: radius },
+            });
+            const grouped = colors.every(Boolean);
+            const rim = dark ? "#646B76" : "#B5C1D0";
+            if (grouped) rect(0, 0, w, height, rim, 7);
+            colors.forEach((color, i) => {
+                if (!color) return;
+                const x = i * width;
+                rect(x + 1, 1, width - 2, height - 2, color, 6);
+                if (!grouped) return;
+                if (i) rect(x, 1, 8, height - 2, color);
+                if (i < colors.length - 1) rect(x + width - 8, 1, 7, height - 2, color);
+            });
+            canvas.replaceElements(parts);
+            const image = canvas.imageFromCanvas();
+            segmentImages.set(key, image);
+            return image;
+        } finally { canvas.destroy(); }
+    }
+
     function segmentedControl(width, height, font = controlFont, shared = false, count = 2) {
-        const clear = () => HSColor.hex("#00000000");
-        const rim = clear();
-        const fills = Array.from({ length: count }, clear);
-        const joins = Array.from({ length: count }, clear);
-        const radius = 6;
         const bounds = { w: width * count, h: height };
-        const h = height - 2;
+        const background = HSImage.fromSymbol("circle");
         let buttons;
         window.zstack(() => {
-            window.rectangle().fill(rim).cornerRadius(radius + 1).frame(bounds);
+            window.image(background).resizable().frame(bounds);
             window.hstack(() => {
-                fills.forEach((fill, i) => {
-                    const outer = i === 0 || i === count - 1;
-                    window.rectangle().fill(fill).cornerRadius(outer ? radius : 0).frame({ w: outer ? width - 1 : width, h });
-                });
-            }).spacing(0);
-            window.hstack(() => {
-                for (let i = 1; i < count; i++) {
-                    if (i > 1) window.rectangle().fill("clear").frame({ w: width - 2 * radius - 1, h });
-                    window.rectangle().fill(joins[i - 1]).frame({ w: radius, h });
-                    window.rectangle().fill(rim).frame({ w: 1, h });
-                    window.rectangle().fill(joins[i]).frame({ w: radius, h });
-                }
-            }).spacing(0);
-            window.hstack(() => {
-                buttons = fills.map(fill => button(width, height, 0, font, fill));
+                buttons = Array.from({ length: count }, () => button(width, height, 0, font, true));
             }).spacing(0);
             if (!shared) hitStrip(height, buttons.map(b => [width, b.press]));
         }).frame(bounds);
         const render = (...items) => {
-            const grouped = items.length === count && items.every(item => item[0]);
-            rim.set(grouped ? (dark ? "#646B76" : "#B5C1D0") : "clear");
-            buttons.forEach((draw, i) => {
-                draw(...(items[i] || []));
-                joins[i].set(grouped ? items[i][2] || neutral : "clear");
+            const colors = buttons.map((draw, i) => {
+                const item = items[i] || [];
+                draw(...item);
+                return item[0] ? item[2] || neutral : null;
             });
+            update(background, segmentImage(width, height, colors));
         };
         render.press = buttons.map(b => b.press);
         return render;
@@ -618,18 +851,20 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     let blank;
     try { blank = tile.imageFromCanvas(); } finally { tile.destroy(); }
     const arrowFont = HSFont.system(Math.max(16, size), "semibold");
-    // Reused rows have one fixed grid. The first two cells are also the action
-    // switches; only the final cell needs separate targets for the two arrows.
-    const preferredWidth = Math.max(96, size * 6 + 12);
-    const narrow = layout.frame.w < 3 * preferredWidth + 360;
-    const cellWidth = narrow ? 96 : preferredWidth;
+    // The same three cells serve Pin, On/Off and arrows, or General's options.
+    const preferredWidth = Math.max(96, size * 6 + 12, size * 4 + 44);
+    const rowWidth = Math.max(3 * 96 + 16, layout.contentWidth - 28 - 12);
+    const narrow = layout.contentWidth < 3 * preferredWidth + 360;
+    const cellWidth = Math.min(preferredWidth, Math.max(96, Math.floor((rowWidth - 16) / 3)));
+    const pinGap = narrow ? 4 : 8;
     const arrowGap = 16;
     const arrowWidth = (cellWidth - arrowGap) / 2;
-    function helpButton(height, width, fallbackPress) {
+    const info = HSImage.fromSymbol("info.circle");
+    const helpWidth = info ? 36 : 60;
+    function helpButton(height) {
         const title = hs.ui.string("");
-        const info = HSImage.fromSymbol("info.circle");
         const image = info && HSImage.fromSymbol("info.circle");
-        const bounds = { w: width || (image ? 36 : 60), h: height };
+        const bounds = { w: helpWidth, h: height };
         let text = "";
         const pin = () => {
             if (!text || drag) return;
@@ -645,108 +880,215 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 if (over) hovered = text;
                 else if (hovered === text) hovered = "";
                 showHint();
-            }).onClick(() => text ? pin() : fallbackPress?.());
+            }).onClick(pin);
         }).frame(bounds);
         return value => {
             text = value || "";
-            title.set(text ? t("Help", "說明") : "");
-            if (image && blank) image.set(text ? info : blank);
+            update(title, text ? t("Help", "說明") : "");
+            if (image && blank) update(image, text ? info : blank);
         };
     }
 
-    function buildRow(index) {
+    // Join adjacent slots behind the controls without moving the AX markers or drag lines.
+    function buildSlot(index) {
+        const clear = () => HSColor.hex("#00000000");
+        const background = clear(), above = clear(), below = clear(), surface = clear(), rule = clear();
+        const title = hs.ui.string(""), description = hs.ui.string(""), count = hs.ui.string("");
+        const band = rowHeight + gap - 2;
+        let render;
+        window.zstack(() => {
+            window.rectangle().fill(above).frame({ w: "fill", h: 2 });
+            window.rectangle().fill(rule).frame({ w: rowWidth - 24, h: 1 });
+            insertionLine();
+        }).frame({ w: "fill", h: 2 });
+        window.zstack(() => {
+            window.vstack(() => {
+                for (const color of [above, below]) window.rectangle().fill(color).frame({ w: "fill", h: band / 2 });
+            }).spacing(0);
+            window.rectangle().fill(background).cornerRadius(8).frame({ w: "fill", h: band });
+            window.rectangle().fill(surface).cornerRadius(5).frame({ w: rowWidth - 8, h: rowHeight });
+            if (index === 2) divider(listRule);
+            const subtitle = () => window.text(description).font(controlFont).foregroundColor(surfaces.muted);
+            window.vstack(() => {
+                window.hstack(() => {
+                    window.text(title).font(HSFont.system(size, "semibold"));
+                    if (!stacked) subtitle();
+                    window.spacer();
+                    window.text(count).font(controlFont).foregroundColor(surfaces.muted);
+                }).spacing(8).frame({ w: "fill" });
+                if (stacked) window.hstack(() => { subtitle(); window.spacer(); }).frame({ w: "fill" });
+            }).spacing(2).frame({ w: rowWidth - 24, h: rowHeight });
+            if (tab !== "actions" || index !== 0) render = buildRow();
+        }).frame({ w: "fill", h: band });
+        rows.push((item, previous, next) => {
+            const active = item && !item.divider;
+            const joins = neighbor => active && neighbor && !neighbor.divider && neighbor.groupId === item.groupId;
+            update(background, active ? surfaces.group : "clear");
+            update(above, joins(previous) ? surfaces.group : "clear");
+            update(below, joins(next) ? surfaces.group : "clear");
+            update(rule, joins(previous) && !item.heading ? surfaces.divider : "clear");
+            update(surface, !active ? "clear" : item.heading || item.groupHeader ? surfaces.group : surfaces.row);
+            if (index === 2) update(listRule, item?.divider ? surfaces.divider : "clear");
+            update(title, item?.heading || "");
+            update(count, item?.pinCount || "");
+            update(description, item?.description || "");
+            render?.(item);
+        });
+    }
+
+    function renderRows(items) {
+        rows.forEach((render, i) => render(items[i], items[i - 1], items[i + 1]));
+    }
+
+    // Measure with the system font. Bound the cache even if many packs are previewed.
+    const fittedLabels = new Map();
+    function fitLabel(label, width) {
+        if (!label) return "";
+        const key = `${width}:${label}`;
+        if (fittedLabels.has(key)) return fittedLabels.get(key);
+        const canvas = hs.canvas.create({ x: 0, y: 0, w: 2, h: 2 });
+        try {
+            const fits = text => canvas.minimumTextSize({ textSize: size }, text).w <= width;
+            let visible = label;
+            if (!fits(label)) {
+                const chars = Array.from(label);
+                let lo = 0, hi = chars.length;
+                while (lo + 1 < hi) {
+                    const mid = Math.floor((lo + hi) / 2);
+                    if (fits(chars.slice(0, mid).join("") + "…")) lo = mid;
+                    else hi = mid;
+                }
+                visible = chars.slice(0, lo).join("") + "…";
+            }
+            if (fittedLabels.size >= 256) fittedLabels.clear();
+            fittedLabels.set(key, visible);
+            return visible;
+        } finally { canvas.destroy(); }
+    }
+
+    // Share source icons, never the mutable images bound to physical row slots.
+    const actionIcons = new Map();
+    function buildRow() {
+        const height = Math.min(28, stacked ? rowHeight / 2 : rowHeight);
+        const spacing = narrow || size === 12 ? 4 : 7;
+        const bounds = { w: 3 * cellWidth, h: height };
+        const labelWidth = rowWidth - 16 - (stacked ? 0 : bounds.w + spacing);
+        let render;
+        const content = () => {
+            render = tab === "actions" ? buildActionRow(labelWidth, bounds, spacing) : buildSettingRow(labelWidth, bounds);
+        };
+        if (stacked) window.vstack(content).spacing(0).frame({ w: "fill", h: rowHeight });
+        else window.hstack(content).spacing(spacing).frame({ w: "fill", h: rowHeight });
+        return render;
+    }
+
+    function buildActionRow(width, bounds, spacing) {
+        const height = bounds.h;
         const grip = hs.ui.string("");
         const number = hs.ui.string("");
+        const icon = HSImage.fromSymbol("circle");
+        const actionName = hs.ui.string("");
+        let fullName = "", pin, switches, arrows;
+        const actionWidth = Math.max(1, width - 22 - 26 - (icon ? 18 : 0) - 4 * spacing);
+        window.hstack(() => {
+            window.text(grip).font(HSFont.system(20)).opacity(0.72).frame({ w: 22, h: height });
+            window.text(number).font(controlFont).opacity(0.72).frame({ w: 26 });
+            if (icon) window.image(icon).resizable().aspectRatio("fit").frame({ w: 18, h: 18 });
+            window.text(actionName).font(labelFont).frame({ w: actionWidth, h: height }).onHover(over => {
+                if (!fullName || drag) return;
+                if (over) hovered = fullName;
+                else if (hovered === fullName) hovered = "";
+                showHint();
+            });
+            window.spacer();
+        }).spacing(spacing).frame({ w: width, h: height });
+        window.zstack(() => {
+            window.hstack(() => {
+                pin = button(cellWidth - pinGap, height);
+                window.rectangle().fill("clear").frame({ w: pinGap, h: height });
+                switches = segmentedControl(cellWidth / 2, height, controlFont, true);
+                window.rectangle().fill("clear").frame({ w: arrowGap, h: height });
+                arrows = segmentedControl(arrowWidth, height, arrowFont, true);
+            }).spacing(0).frame(bounds);
+            hitStrip(height, [
+                [cellWidth - pinGap, pin.press], [pinGap, () => {}],
+                [cellWidth / 2, switches.press[0]], [cellWidth / 2, switches.press[1]],
+                [arrowGap, () => {}], [arrowWidth, arrows.press[0]], [arrowWidth, arrows.press[1]],
+            ]);
+        }).frame(bounds);
+        return item => {
+            const action = !!item?.number;
+            update(grip, action && !query ? "⠿" : "");
+            const label = item?.label || "";
+            const visible = fitLabel(label, actionWidth);
+            fullName = visible !== label ? label : "";
+            update(number, item?.number || "");
+            update(actionName, action ? visible : "");
+            if (icon) {
+                if (action && !actionIcons.has(item.iconKey)) {
+                    actionIcons.set(item.iconKey, item.icon?.() || HSImage.fromSymbol("square.dashed") || blank);
+                }
+                const image = action ? actionIcons.get(item.iconKey) : blank;
+                if (image) update(icon, image);
+            }
+            pin(item?.pinTitle, item?.togglePin);
+            if (action) {
+                const short = cellWidth < size * 4 + 44;
+                switches([t("On", short ? "開" : "開啟"), () => item.setEnabled(true), item.enabled ? accent : neutral],
+                    [t("Off", short ? "關" : "關閉"), () => item.setEnabled(false), item.enabled ? neutral : accent]);
+            } else switches([], []);
+            arrows([item?.before, item?.onBefore], [item?.after, item?.onAfter]);
+        };
+    }
+
+    function buildSettingRow(labelWidth, bounds) {
+        const height = bounds.h;
+        const width = labelWidth - helpWidth;
         const name = hs.ui.string("");
         const detail = hs.ui.string("");
-        const outputTitle = index === 3 ? hs.ui.string("") : null;
-        const height = Math.min(28, rowHeight);
-        const icon = HSImage.fromSymbol("circle");
-        let lastIcon, switches, options, arrows, triple, help, outputHelp;
-        let threeWay = false, hasArrows = false;
+        let help, arrows, options, triple, threeWay, hasArrows;
         window.hstack(() => {
-            window.text(grip).font(HSFont.system(20)).opacity(0.72).frame({ w: 32, h: height });
-            window.text(number).font(controlFont).opacity(0.72).frame({ w: 32 });
-            if (icon) window.image(icon).resizable().aspectRatio("fit").frame({ w: 18, h: 18 });
-            if (index === 3) {
-                window.zstack(() => {
-                    window.text(name).font(labelFont);
-                    window.text(listTitle).font(HSFont.system(size, "semibold"));
-                });
-            } else window.text(name).font(labelFont);
+            window.text(name).font(labelFont).frame({ w: width, h: height });
             help = helpButton(height);
-            window.spacer();
-            const bounds = { w: 3 * cellWidth, h: height };
-            const right = draw => window.hstack(() => {
-                window.rectangle().fill("clear").frame({ w: cellWidth, h: height });
-                draw();
+        }).spacing(0).frame({ w: labelWidth, h: height });
+        window.zstack(() => {
+            window.hstack(() => {
+                window.rectangle().fill("clear").frame({ w: 2 * cellWidth + arrowGap, h: height });
+                arrows = segmentedControl(arrowWidth, height, arrowFont, true);
             }).spacing(0).frame(bounds);
-            window.zstack(() => {
-                if (outputTitle) right(() => {
-                    window.text(outputTitle).font(controlFont).frame({ w: 2 * cellWidth - arrowWidth });
-                    window.rectangle().fill("clear").frame({ w: arrowWidth, h: height });
-                });
-                window.hstack(() => {
-                    switches = segmentedControl(cellWidth, height, controlFont, true);
-                    window.rectangle().fill("clear").frame({ w: arrowGap, h: height });
-                    arrows = segmentedControl(arrowWidth, height, arrowFont, true);
-                }).spacing(0).frame(bounds);
-                right(() => {
-                    window.text(detail).font(controlFont).frame({ w: cellWidth });
-                    window.rectangle().fill("clear").frame({ w: cellWidth, h: height });
-                });
-                right(() => { options = segmentedControl(cellWidth, height, controlFont, true); });
-                if (index === 2 || index === 3) triple = segmentedControl(cellWidth, height, controlFont, true, 3);
-                const select = i => {
-                    if (threeWay) return triple.press[i]();
-                    if (hasArrows) return switches.press[i]?.();
-                    options.press[i - 1]?.();
-                };
-                hitStrip(height, [
-                    [cellWidth, () => select(0)],
-                    [cellWidth, () => select(1)],
-                    [arrowGap, () => select(2)],
-                    [arrowWidth, () => hasArrows ? arrows.press[0]() : select(2)],
-                    [arrowWidth, () => hasArrows ? arrows.press[1]() : select(2),
-                        outputTitle && ((w, cb) => { outputHelp = helpButton(height, w, cb); })],
-                ]);
-            }).frame(bounds);
-        }).spacing(narrow || size === 12 ? 4 : 7).frame({ w: "fill", h: rowHeight });
-        rows.push((item) => {
-            const action = !!item?.number;
-            grip.set(action && !query ? "⠿" : "");
-            help(item?.output ? "" : item?.help);
-            outputTitle?.set(item?.output || "");
-            outputHelp?.(item?.output ? item.help : "");
-            number.set(item?.number || "");
-            name.set(item?.label || "");
-            if (index === 1) scanSummary.set(item?.summary || "");
-            if (index === 2) listRule.set(item?.divider ? "#808A9D66" : "clear");
-            if (index === 3) listTitle.set(item?.heading || "");
-            const symbol = item?.id || item?.symbol || "";
-            if (icon && symbol !== lastIcon) {
-                const image = action ? item.icon?.() || HSImage.fromSymbol("square.dashed")
-                    : symbol && HSImage.fromSymbol(symbol);
-                if (image || blank) icon.set(image || blank);
-                lastIcon = symbol;
-            }
-            detail.set(!action && !item?.onValue ? item?.value || "" : "");
+            window.text(detail).font(controlFont).frame({ w: cellWidth, h: height });
+            window.hstack(() => {
+                window.rectangle().fill("clear").frame({ w: cellWidth, h: height });
+                options = segmentedControl(cellWidth, height, controlFont, true);
+            }).spacing(0).frame(bounds);
+            triple = segmentedControl(cellWidth, height, controlFont, true, 3);
+            const select = i => threeWay ? triple.press[i]() : options.press[i - 1]?.();
+            hitStrip(height, [
+                [cellWidth, () => select(0)], [cellWidth, () => select(1)],
+                [arrowGap, () => select(2)],
+                [arrowWidth, () => hasArrows ? arrows.press[0]() : select(2)],
+                [arrowWidth, () => hasArrows ? arrows.press[1]() : select(2)],
+            ]);
+        }).frame(bounds);
+        return item => {
+            const label = item?.label || "";
+            const visible = fitLabel(label, width);
+            const helpText = item?.help || "";
+            help(visible === label || helpText.includes(label) ? helpText : [label, helpText].filter(Boolean).join(" · "));
+            update(name, visible);
+            update(detail, !item?.onValue ? item?.value || "" : "");
             const choice = (option) => {
                 const marker = option.selected && option.color ? "✓ " : "";
                 return [marker + option.title, option.select, option.color || (option.selected ? accent : neutral)];
             };
             const list = item?.options;
             threeWay = list?.length === 3;
-            triple?.(...(threeWay ? list.map(choice) : []));
-            hasArrows = action || !!(item?.onBefore || item?.onAfter);
+            triple(...(threeWay ? list.map(choice) : []));
+            hasArrows = !!(item?.onBefore || item?.onAfter);
             if (list?.length === 2) options(...list.map(choice));
             else options([], !hasArrows && item?.onValue ? [item.value, item.onValue] : []);
-            if (action) {
-                switches([t("On", "開啟"), () => item.setEnabled(true), item.enabled ? accent : neutral],
-                    [t("Off", "關閉"), () => item.setEnabled(false), item.enabled ? neutral : accent]);
-            } else switches([], hasArrows && item?.onValue ? [item.value, item.onValue] : []);
             arrows([item?.before, item?.onBefore], [item?.after, item?.onAfter]);
-        });
+        };
     }
 
     // Measure our own AX labels after native layout. Never assume a title-bar height.
@@ -755,13 +1097,16 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     function resetGeometry() {
         measureTimer?.stop();
         measureTimer = geometry = null;
-        wheel = 0;
+        cancelWheel();
         cancelDrag();
     }
 
     function fallback() {
         resetGeometry();
-        notice = t("Use Scroll Up / Down and the arrows. Check Accessibility permission.",
+        if (!shown || tab !== "actions") return;
+        useScrollButtons = true;
+        drawScrollButtons();
+        notice = t("Use the scroll buttons and sorting arrows. Check Accessibility permission.",
             "無法定位動作列，請用往上／往下與排序箭頭，並確認輔助使用權限。");
         showHint();
     }
@@ -780,23 +1125,32 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         }
         visit(windows[0]);
         markers.sort((a, b) => a.y - b.y);
-        const count = Math.min(lines, actionItems.length);
-        if (markers.length !== count || count < 2 || markers.some(m => !Number.isFinite(m.x) || !Number.isFinite(m.y))) return fallback();
-        const pitch = (markers[count - 1].y - markers[0].y) / (count - 1);
+        const count = Math.min(visibleSlots(actionOffset), actionSlots.length);
+        const positions = [];
+        for (let i = 0; i < count; i++) if (actionSlots[actionOffset + i].id) positions.push(i);
+        if (markers.length !== positions.length || markers.length < 2 || markers.some(m => !Number.isFinite(m.x) || !Number.isFinite(m.y))) return fallback();
+        const pitch = (markers[markers.length - 1].y - markers[0].y) / (positions[positions.length - 1] - positions[0]);
+        const firstY = markers[0].y - pitch * positions[0];
         if (Math.abs(pitch - (rowHeight + gap)) > 2 || markers.some((m, i) =>
-            Math.abs(m.y - markers[0].y - pitch * i) > 2 || Math.abs(m.x - markers[0].x) > 2)) return fallback();
+            Math.abs(m.y - firstY - pitch * positions[i]) > 2 || Math.abs(m.x - markers[0].x) > 2)) return fallback();
         const frame = window.getFrame();
-        geometry = { grip: markers[0].x - frame.x, top: markers[0].y - frame.y - pitch / 2, pitch, count,
+        // A stacked row's AX marker is centered on the upper (label) half.
+        const center = firstY + (stacked ? rowHeight / 4 : 0);
+        geometry = { query, grip: markers[0].x - frame.x, top: center - frame.y - pitch / 2, pitch, count,
             x: frame.x, y: frame.y, w: frame.w, h: frame.h, screen: commands.screenForFrame?.(frame) };
     }
 
     function prepareGeometry() {
         resetGeometry();
         if (!shown || tab !== "actions") return;
-        notice = query ? "" : t("Drag a handle to reorder. Hold near an edge to scroll. Esc cancels.",
-            "拖曳左側把手排序，靠近上下邊緣可連續捲動，按 Esc 取消。");
+        if (useScrollButtons) {
+            useScrollButtons = false;
+            drawScrollButtons();
+        }
+        notice = query ? "" : t("Drag within a section. Hold near an edge to scroll. Esc cancels.",
+            "拖曳左側把手在區內排序，靠近上下邊緣可連續捲動，按 Esc 取消。");
         showHint();
-        if (query && actionItems.length <= lines) return;
+        if (query && actionSlots.length <= visibleSlots(0)) return;
         try {
             if (!app || !commands.hasEventWatcher?.() || !hs.permissions.checkAccessibility()) return fallback();
             const timer = hs.timer.doAfter(0.15, () => {
@@ -817,8 +1171,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         // Unknown inside the frame: neither reorder nor seed a selection in the app behind it.
         let top;
         try { top = hs.window.windowAtPoint(new HSPoint(point.x, point.y)); }
-        catch (_) { return {}; }
-        if (!top || !app || top.pid == null) return {};
+        catch (_) { top = null; }
+        if (!top || !app || top.pid == null) {
+            if (geometry) fallback();
+            return {};
+        }
         if (top.pid !== app.pid || top.title !== windowTitle() || top.isMinimized || top.isVisible === false) return null;
         if (requireFocus && (!top.isFocused || hs.application.frontmost()?.pid !== app.pid)) return null;
         if (!geometry || tab !== "actions") return {};
@@ -829,10 +1186,15 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             geometry.x = f.x;
             geometry.y = f.y;
         }
-        const row = (y - geometry.top) / geometry.pitch;
-        if (x < 12 || x >= f.w - 12 || row < 0 || row >= geometry.count) return {};
-        return { index: actionOffset + Math.floor(row), gap: Math.round(row),
-            grip: !query && Math.abs(x - geometry.grip) <= 16,
+        let row = (y - geometry.top) / geometry.pitch;
+        // A section break can scroll out from under a held drag. The reserved
+        // line remains a bottom-edge drop zone, never an extra action target.
+        if (drag && geometry.count === actionLimit && row >= actionLimit && row < lines - 1) {
+            row = actionLimit - 0.01;
+        }
+        if (x < layout.sidebarWidth + 12 || x >= f.w - 12 || row < 0 || row >= geometry.count) return {};
+        return { row: Math.floor(row), gap: Math.round(row),
+            grip: !query && (!stacked || row % 1 < 0.5) && Math.abs(x - geometry.grip) <= 16,
             edge: row < 0.72 ? -1 : row > geometry.count - 0.72 ? 1 : 0 };
     }
 
@@ -841,15 +1203,24 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         drag.timer?.stop();
         drag = null;
         dragHint = "";
-        insertionLines.forEach(line => line.set("clear"));
+        insertionLines.forEach(line => update(line, "clear"));
         showHint();
     }
 
     function aim(target) {
-        const absoluteGap = actionOffset + target.gap;
+        const item = actionSlots[actionOffset + target.row];
+        if (item.pinned !== drag.pinned) {
+            drag.to = undefined;
+            drag.edge = 0;
+            insertionLines.forEach(line => update(line, "clear"));
+            dragHint = t("Use Pin or Unpin to change sections.", "請用「釘選」或「取消釘選」移到另一區。");
+            showHint();
+            return;
+        }
+        const absoluteGap = item.index + target.gap - target.row;
         drag.edge = target.edge;
         drag.to = absoluteGap > drag.from ? absoluteGap - 1 : absoluteGap;
-        insertionLines.forEach((line, i) => line.set(i === target.gap ? accent : "clear"));
+        insertionLines.forEach((line, i) => update(line, i === target.gap + 1 ? accent : "clear"));
         dragHint = `${drag.from + 1} → ${drag.to + 1} · ${t("Release to move, Esc to cancel", "放開套用，Esc 取消")} · ${drag.label}`;
         showHint();
     }
@@ -862,7 +1233,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             try {
                 const target = hit(hs.mouse.absolutePosition(), true);
                 if (target?.gap === undefined || !hs.eventtap.checkMouseButtons().left) return cancelDrag();
-                if (target.edge && target.edge === current.edge && scroll(target.edge)) aim(target);
+                if (target.edge && target.edge === current.edge && scroll(target.edge)) {
+                    const next = hit(hs.mouse.absolutePosition(), true);
+                    if (next?.gap !== undefined) aim(next);
+                    else cancelDrag();
+                }
             } catch (_) { fallback(); }
         });
     }
@@ -877,27 +1252,27 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 return false;
             }
             if (code === ET.scrollWheel) {
-                if (drag || tab !== "actions" || hit(event.location)?.gap === undefined) return false;
+                if (drag || tab !== "actions") return false;
+                if (hit(event.location)?.gap === undefined) {
+                    cancelWheel();
+                    return false;
+                }
                 const delta = event.scrollingDeltaY;
                 if (!Number.isFinite(delta) || !delta) return false;
-                const now = hs.timer.secondsSinceEpoch();
-                if (now - lastWheel > 0.25 || Math.sign(delta) !== Math.sign(wheel)) wheel = 0;
-                lastWheel = now;
-                wheel += delta;
-                const steps = Math.trunc(wheel);
-                wheel -= steps;
-                // macOS already applied the device preference; content and list indices move oppositely.
-                if (steps) scroll(-Math.max(-3, Math.min(3, steps)));
+                // macOS has already applied the device's scroll direction.
+                queueWheel(-delta, event.location);
                 return true;
             }
             const p = event.location;
             if (code === ET.leftMouseDown) {
+                cancelWheel();
                 cancelDrag();
                 const target = hit(p);
-                if (target?.grip) {
+                const item = target?.grip && actionSlots[actionOffset + target.row];
+                if (item?.id) {
                     const { settings } = controller.getPreferencesSnapshot();
-                    const { id, label } = actionItems[target.index];
-                    drag = { id, label, from: target.index, origin: p, settings, order: [...settings.actionOrder] };
+                    drag = { id: item.id, label: item.label, pinned: item.pinned, from: item.index, origin: p, settings,
+                        order: [...settings.actionOrder], pins: [...settings.pinnedActionIds] };
                 }
                 return !!target;
             }
@@ -912,10 +1287,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 aim(target);
             } else if (code === ET.leftMouseUp) {
                 if (drag.timer) aim(target);
-                const { timer, id, from, to, settings, order } = drag;
+                const { timer, id, from, to, settings, order, pins } = drag;
                 cancelDrag();
-                if (timer && settings === controller.getPreferencesSnapshot().settings && order[from] === id &&
-                    order.length === settings.actionOrder.length && order.every((item, i) => item === settings.actionOrder[i])) {
+                const unchanged = (before, now) => before.length === now.length && before.every((item, i) => item === now[i]);
+                if (timer && to !== undefined && settings === controller.getPreferencesSnapshot().settings &&
+                    unchanged(order, settings.actionOrder) && unchanged(pins, settings.pinnedActionIds)) {
                     moveTo(id, from, to);
                 }
             }
@@ -923,8 +1299,50 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         } catch (_) { fallback(); return false; }
     }
 
+    // Scroll events have no gesture phase. Keep the first detent responsive,
+    // then count four units per row across redraws until a pause or reversal.
+    const wheelRows = distance => Math.sign(distance) * Math.ceil(Math.floor(Math.abs(distance)) / 4);
+    let wheel = 0, lastWheel = 0, wheelTimer, wheelTarget, wheelPoint;
+    function cancelWheel() {
+        wheelTimer?.stop();
+        wheelTimer = wheelTarget = wheelPoint = null;
+        wheel = 0;
+    }
+    function clampOffset(offset) {
+        const last = Math.max(0, actionSlots.length - actionLimit);
+        const start = last > 0 && visibleSlots(last - 1) > actionLimit ? last - 1 : last;
+        return Math.max(0, Math.min(offset, start));
+    }
+    function queueWheel(delta, point) {
+        const now = hs.timer.secondsSinceEpoch();
+        if (now - lastWheel > 0.25 || Math.sign(delta) !== Math.sign(wheel)) wheel = 0;
+        lastWheel = now;
+        const before = wheelRows(wheel);
+        wheel += delta;
+        const steps = wheelRows(wheel) - before;
+        if (!steps) return;
+        // Clamp each event so a reversal at either end takes effect immediately.
+        wheelTarget = clampOffset((wheelTarget ?? actionOffset) + Math.max(-3, Math.min(3, steps)));
+        wheelPoint = { x: point.x, y: point.y };
+        if (wheelTimer) return;
+        // Bound the wait from the first event; continuous swipes must not starve rendering.
+        const timer = hs.timer.doAfter(0.04, () => {
+            if (timer !== wheelTimer) return;
+            const target = wheelTarget, location = wheelPoint;
+            wheelTimer = wheelTarget = wheelPoint = null;
+            if (!shown || drag || tab !== "actions" || target === actionOffset) return;
+            try {
+                if (hit(location)?.gap !== undefined) scrollTo(target);
+                else cancelWheel();
+            } catch (_) { fallback(); }
+        });
+        wheelTimer = timer;
+    }
     function scroll(delta) {
-        const nextOffset = Math.max(0, Math.min(actionOffset + delta, actionItems.length - lines));
+        cancelWheel();
+        return scrollTo(clampOffset(actionOffset + delta));
+    }
+    function scrollTo(nextOffset) {
         if (nextOffset === actionOffset) return false;
         actionOffset = nextOffset;
         clearHelp();
@@ -932,25 +1350,40 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         return true;
     }
 
-    function paintActions() {
-        const total = actionItems.length;
-        const end = Math.min(total, actionOffset + lines);
-        rows.forEach((render, i) => render(actionItems[actionOffset + i]));
-        previous(actionOffset ? t("Scroll Up", "往上") : "", () => scroll(-1));
-        next(end < total ? t("Scroll Down", "往下") : "", () => scroll(1));
-        status.set(total ? `${actionOffset + 1}–${end} / ${total} · ${actionSummary}` : actionSummary);
-        const first = Math.floor(track.length * actionOffset / total);
-        const last = Math.ceil(track.length * end / total);
-        track.forEach((bar, i) => bar.set(total <= lines ? "clear" : i >= first && i < last ? accent : neutral));
+    function drawScrollButtons() {
+        previous(useScrollButtons && actionOffset ? t(stacked ? "Up" : "Scroll Up", "往上") : "", () => scroll(-1));
+        const more = actionOffset + visibleSlots(actionOffset) < actionSlots.length;
+        next(useScrollButtons && more ? t(stacked ? "Down" : "Scroll Down", "往下") : "", () => scroll(1));
     }
 
-    function refresh(message) {
+    function paintActions() {
+        const total = actionSlots.length;
+        const end = Math.min(total, actionOffset + visibleSlots(actionOffset));
+        const visible = actionSlots.slice(actionOffset, end);
+        if (geometry) geometry.count = visible.length;
+        const other = visible[0]?.pinned === false;
+        renderRows([other ? { ...otherHeader, pinCount: pinnedHeader.heading } : pinnedHeader, ...visible]);
+        if (useScrollButtons) drawScrollButtons();
+        const items = visible.filter(item => item.id);
+        const start = actionItems.indexOf(items[0]) + 1;
+        const range = `${start}–${start + items.length - 1} / ${actionItems.length}`;
+        update(status, total ? range + (stacked ? "\n" : " · ") + actionSummary : actionSummary);
+        // Round the thumb length once, not both endpoints independently.
+        const maxOffset = clampOffset(total);
+        const thumb = maxOffset ? Math.max(1, Math.round(track.length * (total - maxOffset) / total)) : 0;
+        const first = maxOffset ? Math.round((track.length - thumb) * actionOffset / maxOffset) : 0;
+        track.forEach((bar, i) => update(bar, !thumb ? "clear" : i >= first && i < first + thumb ? accent : neutral));
+    }
+
+    function refresh(message, revealId) {
+        cancelWheel();
         const { settings, actionDefs } = controller.getPreferencesSnapshot();
-        resetGeometry();
+        cancelDrag();
         clearHelp();
-        if (commands.relayout && (actionCount !== actionDefs.length || size !== settings.uiFontSize || density !== settings.uiDensity)) {
-            if (commands.relayout({ tab, section, pageIndex, query, actionOffset,
-                shortcuts, scanFailed, message: message ?? notice }) !== false) return;
+        if (commands.relayout && (actionCount !== actionDefs.length || size !== settings.uiFontSize || density !== settings.uiDensity
+            || chinese !== (settings.language === "zh-Hant"))) {
+            if (commands.relayout({ tab, section, category, pageIndex, query, actionOffset,
+                message: message ?? notice }) !== false) return;
         }
         actionCount = actionDefs.length;
         definitions = new Map(actionDefs.map(item => [item.id, item]));
@@ -960,88 +1393,161 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 : t("OpenCC not found · Auto uses macOS", "未偵測到 OpenCC，自動模式使用 macOS"));
         } else if (message !== undefined) setStatus(message);
         const actions = tab === "actions";
-        tabs([t("Actions & Order", "動作與排序"), () => openTab("actions"), actions ? accent : neutral],
-            [t("Appearance & General", "外觀與一般設定"), () => openTab("general"), actions ? neutral : accent]);
-        heading.set(section ? t(...sections[section]) : "");
+        const activeSidebar = sidebarKey();
+        sidebarButtons.forEach(({ key, draw, marker }) => {
+            const color = key === activeSidebar ? surfaces.selected : "clear";
+            update(marker, color);
+            draw(t(...sidebarItems[key]), () => openSidebar(key), color);
+        });
+        update(heading, t(...sidebarItems[activeSidebar]));
         reset(t("Reset Defaults", "重設預設"), confirmReset);
         if (actions) {
             toolbar(query ? t("Clear Search", "清除搜尋") : t("Search Actions…", "搜尋動作…"), searchActions);
             enableAll(t("Enable All", "全部開啟"), () => { controller.enableAllActions(); refresh(); }, accent);
+            const total = `${settings.pinnedActionIds.length}/${initial.maxPins}`;
+            modes(...choices(settings, "", "menuMode", [["full", t("Full", "完整")], ["compact", t("Compact", "精簡")]])
+                .options.map(option => [option.title, option.select, option.selected ? accent : neutral]));
+            modeHelp(t("Compact shows visible pins or the first 3 available single actions, then smart matches. Disabled pins keep their slots.",
+                "精簡模式先列可見釘選，沒有時改列前三個可用普通單項，再列符合的智慧動作。停用仍佔釘選名額。"));
+            pinnedHeader = { groupId: "pinned", heading: t(`Pinned Actions · ${total}`, `已釘選動作 · ${total}`),
+                description: t("Shown first when enabled and available", "啟用且符合情境時，優先顯示在選單前段") };
+            otherHeader = { groupId: "other", heading: t("Other Actions", "其他動作"),
+                description: t("Available, but not fixed at the top", "可用，但不固定在選單前段") };
             actionItems = actionRows(settings);
-            actionOffset = Math.max(0, Math.min(actionOffset, actionItems.length - lines));
+            // Headers occupy a physical row but never an action number or drag index.
+            actionSlots = [...actionItems];
+            const boundary = actionItems.findIndex(item => !item.pinned);
+            breakIndex = boundary > 0 ? boundary : -1;
+            if (breakIndex >= 0) actionSlots.splice(breakIndex, 0, otherHeader);
+            if (revealId) {
+                const slot = actionSlots.findIndex(item => item.id === revealId);
+                if (slot >= 0) {
+                    actionOffset = Math.min(slot, actionOffset);
+                    while (slot >= actionOffset + visibleSlots(actionOffset)) actionOffset++;
+                }
+            }
+            actionOffset = clampOffset(actionOffset);
             const count = actionItems.filter(item => item.enabled).length;
             actionSummary = !actionItems.length ? t("No matching actions", "沒有符合的動作")
                 : query ? t(`${actionItems.length} matches`, `找到 ${actionItems.length} 項`)
                 : t(`${count} enabled`, `已啟用 ${count} 項`);
             paintActions();
-            prepareGeometry();
+            // The marker column and row pitch are constant across edits and reorders.
+            // A search switches AX markers from grips to numbers and needs a new scan.
+            if (!geometry || geometry.query !== query) prepareGeometry();
             return;
         }
-        track.forEach(bar => bar.set("clear"));
-        status.set("");
+        resetGeometry();
+        track.forEach(bar => update(bar, "clear"));
+        update(status, "");
         enableAll("");
-        toolbar(section ? t("← General", "← 返回") : "", () => openSection(""));
+        modes([], []);
+        modeHelp("");
+        toolbar("", null);
         const source = settingsRows(settings);
-        const pinned = listHeader(settings, source.length);
-        if (section === "shortcuts" && !source.length) source.push({ label: t("No shortcuts available yet", "尚無可管理的捷徑") });
+        const pinned = listHeader(settings);
         const capacity = lines - pinned.length;
-        const pages = Math.max(1, Math.ceil(source.length / capacity));
+        // Keep each static settings group together; only dynamic lists split mid-group.
+        const starts = [0];
+        for (let start = 0; start + capacity < source.length;) {
+            let end = start + capacity;
+            const group = source[end].groupId;
+            if (group) while (end > start && source[end - 1].groupId === group) end--;
+            start = end > start ? end : start + capacity;
+            starts.push(start);
+        }
+        const pages = starts.length;
         pageIndex = Math.min(pageIndex, pages - 1);
-        const start = pageIndex * capacity;
-        const visible = pinned.concat(source.slice(start, start + capacity));
-        rows.forEach((render, index) => render(visible[index]));
-        const turnPage = delta => { invalidate(); pageIndex += delta; refresh(); };
+        renderRows(pinned.concat(source.slice(starts[pageIndex], starts[pageIndex + 1])));
+        const turnPage = delta => {
+            invalidate();
+            pageIndex += delta;
+            refresh(section === "customActions" ? "" : undefined);
+        };
         previous(pageIndex > 0 ? t("Previous", "上一頁") : "", () => turnPage(-1));
         next(pageIndex + 1 < pages ? t("Next", "下一頁") : "", () => turnPage(1));
     }
 
-    const divider = (color = "#808A9D66") => window.rectangle().fill(color).frame({ w: "fill", h: 1 });
-    window.vstack(() => {
+    const divider = (color = surfaces.divider) => window.rectangle().fill(color).frame({ w: "fill", h: 1 });
+    const listRule = HSColor.hex("#00000000");
+    function insertionLine() {
+        const line = HSColor.hex("#00000000");
+        insertionLines.push(line);
+        window.rectangle().fill(line).frame({ w: "fill", h: 2 });
+    }
+    window.zstack(() => {
+        window.rectangle().fill(surfaces.canvas).frame({ w: "fill", h: "fill" });
         window.hstack(() => {
-            tabs = segmentedControl(Math.max(170, size * 11 + 6), 32);
-            window.spacer();
-            window.text(heading).font(HSFont.system(size, "semibold"));
-            toolbar = button(null, 30);
-        }).spacing(8).frame({ w: "fill" });
-        divider();
-        window.hstack(() => {
+            window.zstack(() => {
+                window.rectangle().fill(surfaces.sidebar).frame({ w: "fill", h: "fill" });
+                window.vstack(() => {
+                    sidebarButtons = Object.keys(sidebarItems).map(key => {
+                        const marker = HSColor.hex("#00000000");
+                        let draw;
+                        window.hstack(() => {
+                            window.rectangle().fill(marker).cornerRadius(1.5).frame({ w: 3, h: 16 });
+                            draw = button(layout.sidebarWidth - 23, 30, 7, controlFont);
+                            window.onHover(over => {
+                                const label = t(...sidebarItems[key]);
+                                if (over) hovered = label;
+                                else if (hovered === label) hovered = "";
+                                showHint();
+                            });
+                        }).spacing(4).frame({ w: layout.sidebarWidth - 16, h: 30 });
+                        return { key, draw, marker };
+                    });
+                    window.spacer();
+                    reset = button(layout.sidebarWidth - 16, 28);
+                }).spacing(4).padding(8).frame({ w: layout.sidebarWidth, h: "fill" });
+            }).frame({ w: layout.sidebarWidth, h: "fill" });
+            window.rectangle().fill(surfaces.divider).frame({ w: 1, h: "fill" });
             window.vstack(() => {
-                for (let i = 0; i <= lines; i++) {
-                    const line = HSColor.hex("#00000000");
-                    insertionLines.push(line);
-                    window.rectangle().fill(line).frame({ w: "fill", h: 2 });
-                    if (i === lines) break;
-                    if (i === 1 || i === 2) {
-                        window.zstack(() => {
-                            if (i === 1) window.text(scanSummary).font(controlFont).frame({ w: "fill" });
-                            else divider(listRule);
-                            buildRow(i);
-                        }).frame({ w: "fill", h: rowHeight });
-                    } else buildRow(i);
-                }
-            }).spacing((gap - 2) / 2).frame({ w: "fill" });
-            window.vstack(() => {
-                for (let i = 0; i < lines * 2; i++) {
-                    const bar = HSColor.hex("#00000000");
-                    track.push(bar);
-                    window.rectangle().fill(bar).frame({ w: 4, h: (rowHeight + gap) / 2 });
-                }
-            }).spacing(0).frame({ w: 4 });
-        }).spacing(8).frame({ w: "fill" });
-        divider();
-        window.text(hint).font(controlFont).frame({ w: "fill", h: 42 });
-        window.hstack(() => {
-            window.text(status).font(controlFont).frame({ w: "fill" });
-            previous = button();
-            next = button();
-            enableAll = button();
-            reset = button();
-        }).spacing(8).frame({ w: "fill" });
-    }).spacing(7).padding(14);
+                const menuControls = () => {
+                    modeHelp = helpButton(Math.min(28, rowHeight));
+                    modes = segmentedControl(Math.max(78, size * 4 + 24), 28);
+                };
+                window.hstack(() => {
+                    window.text(heading).font(HSFont.system(size, "semibold"));
+                    window.spacer();
+                    if (!stacked) menuControls();
+                    toolbar = button(null, 30);
+                }).spacing(6).frame({ w: "fill" });
+                if (stacked) window.hstack(menuControls).spacing(6).frame({ w: "fill" });
+                divider();
+                window.hstack(() => {
+                    window.vstack(() => {
+                        for (let i = 0; i < lines; i++) buildSlot(i);
+                        insertionLine();
+                    }).spacing(0).frame({ w: "fill" });
+                    window.vstack(() => {
+                        for (let i = 0; i < lines * 2; i++) {
+                            const bar = HSColor.hex("#00000000");
+                            track.push(bar);
+                            window.rectangle().fill(bar).frame({ w: 4, h: (rowHeight + gap) / 2 });
+                        }
+                    }).spacing(0).frame({ w: 4 });
+                }).spacing(8).frame({ w: "fill" });
+                divider();
+                window.text(hint).font(controlFont).frame({ w: layout.contentWidth - 28, h: 42 });
+                window.hstack(() => {
+                    window.text(status).font(controlFont).frame({ w: "fill" });
+                    const scrollWidth = chinese ? 2 * size + 28 : stacked ? 2.5 * size + 26 : 6 * size + 30;
+                    previous = button(tab === "actions" ? scrollWidth : null);
+                    next = button(tab === "actions" ? scrollWidth : null);
+                    enableAll = button();
+                }).spacing(8).frame({ w: "fill" });
+            }).spacing(7).padding(14).frame({ w: layout.contentWidth, h: "fill" });
+        }).spacing(0).frame({ w: layout.frame.w, h: "fill" });
+    }).frame({ w: layout.frame.w, h: "fill" });
 
-    refresh(navigation.message);
-    return { layoutKey: layout.key, refresh, handleEvent, cancelDrag,
-        resetTransient: () => { resetNavigation(); openTab("actions"); } };
+    function activate(page) {
+        query = page.query || "";
+        actionOffset = page.actionOffset || 0;
+        openSidebar(page.section || "actions");
+    }
+    if (navigation.entering) activate(navigation);
+    else refresh(navigation.message);
+    return { layoutKey: layout.key, tab, refresh, handleEvent, cancelDrag, activate };
 }
 
 module.exports = { createPreferencesView, preferencesLayout };
