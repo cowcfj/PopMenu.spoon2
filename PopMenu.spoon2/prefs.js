@@ -554,7 +554,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 if (!item.id) pageIndex = Math.floor((categoryItems(settings).length - 1) / (lines - listHeader(settings).length));
                 refresh("");
             } else if (result.error === "save") {
-                setStatus(t("Could not save settings.", "無法儲存設定。"));
+                const message = t("Could not save settings.", "無法儲存設定。");
+                setStatus(message);
+                const retry = t("Your draft is still here. Retry after fixing the problem.", "編輯內容已保留，請排除問題後重試。");
+                hs.ui.dialog(`${message}\n${retry}`).buttons([t("Retry", "重試"), t("Cancel", "取消")])
+                    .onButton(guard(index => { if (index === 0) save(); })).show();
             } else if (errors[result.error]) {
                 prompt(["name", "duplicate"].includes(result.error) ? "name" : "urlTemplate", result.error);
             }

@@ -89,7 +89,7 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
                 return window;
             }, string: signal,
             webview() { assert.fail("WebView must not be used"); },
-            dialog(title) { ui.dialog = title; return { buttons() { return this; }, onButton(fn) { ui.confirm = fn; return this; }, show() {} }; },
+            dialog(title) { ui.dialog = title; return { buttons(labels) { ui.dialogButtons = labels; return this; }, onButton(fn) { ui.confirm = fn; return this; }, show() {} }; },
             textPrompt(title) { ui.prompt = title; return { defaultText(value) { ui.prefill = value; return this; }, buttons() { return this; },
                 onButton(fn) { ui.submit = fn; return this; }, show() {} }; },
         },
@@ -1810,17 +1810,53 @@ test("events: unavailable AX keeps button navigation and sorting usable", t => {
     assert.equal(ui.settings.actionOrder[0], "openmail");
 });
 
-test("preferences: a failed single action save reports the error without adding a row", t => {
+test("preferences: retry a failed single action save with the same draft until it succeeds", t => {
     const ui = preferences(t);
     ui.click("Custom Actions & Search");
     ui.click("Search (0)");
+    const persist = hs.userdefaults.set;
     hs.userdefaults.set = () => false;
     ui.click("Add Search");
     ui.submit(0, "Docs");
-    ui.submit(0, "https://docs.example.org/{text}");
+    const urlTemplate = "https://docs.example.org/{text}";
+    ui.submit(0, urlTemplate);
     assert.ok(ui.texts().some(text => text.includes("Could not save")));
     assert.equal(ui.buttons("Delete").length, 0);
+    assert.deepEqual(ui.dialogButtons, ["Retry", "Cancel"]);
+    assert.match(ui.dialog, /Could not save settings/);
+    const firstRetry = ui.confirm;
+    firstRetry(0);
+    assert.notEqual(ui.confirm, firstRetry);
+    assert.equal(ui.buttons("Delete").length, 0);
+    hs.userdefaults.set = persist;
+    ui.confirm(0);
+    assert.equal(ui.settings.customActions.length, 1);
+    assert.equal(ui.settings.customActions[0].name, "Docs");
+    assert.equal(ui.settings.customActions[0].urlTemplate, urlTemplate);
+    assert.ok(ui.texts().includes("Docs · docs.example.org"));
+    assert.ok(!ui.texts().some(text => text.includes("Could not save")));
 });
+
+for (const leave of ["cancel", "navigate", "hide"]) {
+    test(`preferences: a failed edit cannot retry after ${leave}`, t => {
+        const original = { type: "app", id: "custom:1", name: "Original", operation: "bob.translate", prepare: [] };
+        const ui = preferences(t, { customActions: [original] });
+        ui.click("Custom Actions & Search");
+        ui.click("Edit…");
+        let attempts = 0;
+        hs.userdefaults.set = () => { attempts++; return false; };
+        ui.submit(0, "Renamed");
+        assert.equal(attempts, 1);
+        assert.deepEqual(ui.dialogButtons, ["Retry", "Cancel"]);
+        const retry = ui.confirm;
+        if (leave === "cancel") retry(1);
+        if (leave === "navigate") ui.click("Interface & Language");
+        if (leave === "hide") { ui.window.hide(); ui.spoon.openPreferencesWindow(); }
+        retry(0);
+        assert.equal(attempts, 1);
+        assert.deepEqual(ui.settings.customActions, [original]);
+    });
+}
 
 test("preferences: add edit delete search, preserve invalid drafts and confirm deletion", (t) => {
     const ui = preferences(t);
