@@ -63,6 +63,36 @@ test("moving an action across the list saves once without changing pins", () => 
 
 const urlTemplate = "https://example.org?q={text}";
 
+for (const editing of [false, true]) {
+    test(`single action ${editing ? "edit" : "add"} can retry after a failed save`, () => {
+        const id = "custom:1";
+        const draft = { type: "search", name: "New", urlTemplate };
+        const initial = editing ? { customActions: [{ ...draft, name: "Old", id }], actionOrder: [id] } : {};
+        if (editing) draft.id = id;
+        const writes = [], invalidated = [];
+        const { controller, state } = makeController(initial, {
+            persistSettings(next) {
+                writes.push(structuredClone(next));
+                if (writes.length === 1) return false;
+                if (writes.length === 2) throw Error("write failed");
+                return true;
+            },
+            invalidateShortcutOutput(key) { invalidated.push(key); },
+        });
+        const before = structuredClone(state.settings);
+        for (let i = 0; i < 2; i++) {
+            assert.deepEqual(controller.saveCustomAction(draft), { ok: false, error: "save" });
+            assert.deepEqual(state.settings, before);
+            assert.deepEqual(invalidated, []);
+        }
+        assert.deepEqual(controller.saveCustomAction(draft), { ok: true, id });
+        assert.equal(writes.length, 3);
+        assert.deepEqual(state.settings, writes[2]);
+        assert.deepEqual(state.settings.customActions, [{ ...draft, id }]);
+        assert.deepEqual(invalidated, editing ? [id] : []);
+    });
+}
+
 test("A1: edit preserves id and order", () => {
     const legacy = { id: "custom:1", type: "search", name: "Copy RGB", urlTemplate };
     const other = { ...legacy, id: "custom:3", name: "Docs" };

@@ -624,6 +624,18 @@ test("preferences: compact mode and font change resize immediately without losin
     assert.equal(ui.nodes("text").find(n => n.label.value === "Copy").font, 14);
 });
 
+test("preferences: app icons follow the target across rows and reordering", t => {
+    const customActions = ["bob.translate", "easydict.query", "bob.translate"].map((operation, i) => ({
+        type: "app", id: `custom:${i + 1}`, name: `Translate ${i}`, operation, prepare: i === 2 ? ["trim"] : [],
+    }));
+    const ui = preferences(t, { language: "en", customActions, actionOrder: customActions.map(a => a.id) });
+    const icons = () => ui.icons().slice(0, 3).map(n => n.label.value);
+    const bob = "com.hezongyidev.Bob", easy = "com.izual.Easydict";
+    assert.deepEqual(icons(), [bob, easy, bob]);
+    ui.click("↓");
+    assert.deepEqual(icons(), [easy, bob, bob]);
+});
+
 test("preferences: grouped controls select explicit states; icons move with the action", (t) => {
     const ui = preferences(t, { language: "zh-Hant", actionOrder: ["copy", "cut"] });
     assert.equal(ui.buttons("動作與排序").length, 1);
@@ -1796,6 +1808,18 @@ test("events: unavailable AX keeps button navigation and sorting usable", t => {
     assert.equal(numbers(ui)[0], 1);
     ui.click("Scroll Down"); ui.click("↑");
     assert.equal(ui.settings.actionOrder[0], "openmail");
+});
+
+test("preferences: a failed single action save reports the error without adding a row", t => {
+    const ui = preferences(t);
+    ui.click("Custom Actions & Search");
+    ui.click("Search (0)");
+    hs.userdefaults.set = () => false;
+    ui.click("Add Search");
+    ui.submit(0, "Docs");
+    ui.submit(0, "https://docs.example.org/{text}");
+    assert.ok(ui.texts().some(text => text.includes("Could not save")));
+    assert.equal(ui.buttons("Delete").length, 0);
 });
 
 test("preferences: add edit delete search, preserve invalid drafts and confirm deletion", (t) => {

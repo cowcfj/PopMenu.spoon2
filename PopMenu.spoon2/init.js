@@ -848,10 +848,10 @@ function writeTemporaryText(text, canWrite) {
 
     // A later copy wins, even when its plain text is identical.
     const restore = () => {
-        if (state.builtInRestore === restore) state.builtInRestore = null;
         if (Number.isFinite(writtenCount) && pasteboardChangeCount() === writtenCount) {
             restorePasteboard(saved);
         }
+        if (state.builtInRestore === restore) state.builtInRestore = null;
     };
     restore.writtenCount = writtenCount;
     if (!canWrite) state.builtInRestore = restore;
@@ -895,19 +895,28 @@ function replaceSelection(newText, targetApp) {
     const restoreIfUnchanged = writeTemporaryText(newText);
     if (!restoreIfUnchanged) return;
 
-    const doPaste = () => {
+    function schedule(seconds, callback) {
+        try {
+            if (hs.timer.doAfter(seconds, callback)) return;
+        } catch (_) {}
+        restoreIfUnchanged();
+    }
+    schedule(0.05, () => {
         try {
             if (targetApp && targetApp.isRunning && !targetApp.isActive) {
                 targetApp.activate();
             }
         } catch (_) {}
-        hs.timer.doAfter(0.04, () => {
-            hs.eventtap.keyStroke(["cmd"], "v", targetApp || null);
-            hs.timer.doAfter(0.24, restoreIfUnchanged);
+        schedule(0.04, () => {
+            try {
+                if (hs.eventtap.keyStroke(["cmd"], "v", targetApp || null) === false) return restoreIfUnchanged();
+            } catch (_) {
+                restoreIfUnchanged();
+                return showToast(t("Unable to send key. Check Event Posting access.", "無法送出按鍵，請確認事件輸入權限。"));
+            }
+            schedule(0.24, restoreIfUnchanged);
         });
-    };
-
-    hs.timer.doAfter(0.05, doPaste);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1414,8 +1423,8 @@ function originalSelection(session) {
             !isCaptureTargetActive(targetApp) || appPID(targetApp) !== selection.pid ||
             appPID(hs.application.frontmost()) !== selection.pid) return false;
         const element = hs.ax.focusedElement();
-        // A new wrapper is not evidence of identity, even for identical text at the same offset.
-        if (element !== selection.element || element.attributeValue("AXSelectedText") !== text) return false;
+        // AX may return a fresh wrapper for the same field.
+        if (!element?.isEqualToElement(selection.element) || element.attributeValue("AXSelectedText") !== text) return false;
         const range = element.attributeValue("AXSelectedTextRange");
         return range?.location === selection.location && range.length === selection.length;
     } catch (_) { return false; }
@@ -1577,10 +1586,7 @@ function pastePlainTextAction(targetApp) {
         showToast(t("Clipboard has no text", "剪貼簿目前沒有文字"));
         return;
     }
-    const restoreIfUnchanged = writeTemporaryText(plain);
-    if (!restoreIfUnchanged) return;
-    sendKeyToApp(["cmd"], "v", targetApp, 0.05);
-    hs.timer.doAfter(0.28, restoreIfUnchanged);
+    replaceSelection(plain, targetApp);
 }
 
 // ---------------------------------------------------------------------------
@@ -2677,11 +2683,6 @@ function createPreferencesController(deps) {
         return save();
     }
 
-    function saveAction(id) {
-        save();
-        return { ok: true, id };
-    }
-
     function saveCustomAction(input) {
         const settings = currentState.settings;
         const actions = settings.customActions;
@@ -2698,17 +2699,23 @@ function createPreferencesController(deps) {
         if (!result.ok) return result;
         const { action } = result;
         if (action.type === "shortcut" && !action.shortcutId) return { ok: false, error: "shortcut" };
+        const changes = { customActions: [...actions] };
         if (existing) {
             if (Object.keys(action).every(key => existing[key] === action[key])) return { ok: true, id };
-            deps.invalidateShortcutOutput?.(id);
-            actions[actions.indexOf(existing)] = { id, ...action };
+            changes.customActions[actions.indexOf(existing)] = { id, ...action };
         } else {
             id = nextCustomId(settings);
-            actions.push({ id, ...action });
-            settings.actionOrder.push(id);
-            settings.actionEnabled[id] = true;
+            changes.customActions.push({ id, ...action });
+            changes.actionOrder = [...settings.actionOrder, id];
+            changes.actionEnabled = { ...settings.actionEnabled, [id]: true };
         }
-        return saveAction(id);
+        try {
+            if (!deps.persistSettings({ ...settings, ...changes })) return { ok: false, error: "save" };
+        } catch (_) { return { ok: false, error: "save" }; }
+        Object.assign(settings, changes);
+        if (existing) deps.invalidateShortcutOutput?.(id);
+        if (pendingMigration.delete(settings)) notifyMigration();
+        return { ok: true, id };
     }
 
     function removeCustomActions(ids) {
@@ -2748,7 +2755,8 @@ function createPreferencesController(deps) {
         if (pinned && pins.length >= MAX_PINS) return { ok: false, error: "limit" };
         if (pinned) pins.push(id);
         else pins.splice(pins.indexOf(id), 1);
-        return saveAction(id);
+        save();
+        return { ok: true, id };
     }
 
     function resetPreferences() {

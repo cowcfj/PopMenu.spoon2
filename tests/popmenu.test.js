@@ -1256,6 +1256,15 @@ for (const action of ["plain paste", "replace"]) {
     });
 }
 
+test("restore: failed plain paste dispatch restores formatting immediately", t => {
+    const env = startSpoon(t, { useClipboardFallback: false });
+    const original = env.board.readItems();
+    hs.eventtap.keyStroke = () => { throw Error("dispatch failed"); };
+    runPasteAction(env, "plain paste");
+    env.advance(100);
+    assert.deepEqual(env.board.items, original);
+});
+
 test("restore: an empty snapshot must not clear a later copy", (t) => {
     const env = startSpoon(t);
     env.board.clear();
@@ -1304,7 +1313,11 @@ function transformEnv(t, changes = {}, settings = {}) {
     ] });
     env.range = { location: 2, length: 3 };
     env.field = { attributeValue: key => key === "AXSelectedTextRange" ? env.range : env.selection };
-    hs.ax.focusedElement = () => env.field;
+    hs.ax.focusedElement = () => ({
+        field: env.field,
+        attributeValue: env.field.attributeValue,
+        isEqualToElement(other) { return this.field === other?.field; },
+    });
     hs.osascript.javascript = hs.osascript.applescript;
     env.convert = (text = "abc") => env.popup(text).find(item => item.title === "Convert").fn();
     return env;
@@ -1357,7 +1370,7 @@ test("A2: unsafe replacement only previews", async t => {
     }
 });
 
-test("A2: guarded replacement verifies ownership after temporary write, restores rich contents", async t => {
+test("A2: fresh AX wrappers for the same field allow replacement and restore rich contents", async t => {
     const env = transformEnv(t);
     const original = env.board.readItems();
     await env.convert();
@@ -1576,6 +1589,32 @@ test("A2: a failed Paste does not release a second pending Paste or block later 
     await env.popup("xyz").find(item => item.title === "Permanent").fn();
     assert.equal(env.board.readString(), "XYZ");
 });
+
+for (const failure of ["dispatch", "new copy", 0.05, 0.04, 0.24]) {
+    test(`restore: built-in replacement cleans up after failure at ${failure}`, async t => {
+        const env = transformEnv(t);
+        const original = env.board.readItems();
+        const menu = env.popup("abc");
+        const after = hs.timer.doAfter;
+        const send = hs.eventtap.keyStroke;
+        hs.timer.doAfter = (seconds, fn) => {
+            if (seconds === failure) throw Error("timer unavailable");
+            return after(seconds, fn);
+        };
+        if (typeof failure === "string") hs.eventtap.keyStroke = () => {
+            if (failure === "new copy") env.board.writeString("newer");
+            throw Error("dispatch failed");
+        };
+        menu.find(item => item.title === "Change Case").menu.find(item => item.title === "UPPERCASE").fn();
+        env.advance(100);
+        if (failure === "new copy") assert.equal(env.board.readString(), "newer");
+        else assert.deepEqual(env.board.items, original);
+        hs.timer.doAfter = after;
+        hs.eventtap.keyStroke = send;
+        await env.popup("xyz").find(item => item.title === "Permanent").fn();
+        assert.equal(env.board.readString(), "XYZ");
+    });
+}
 
 test("A2: automatic copy previews while a built-in paste is pending", async t => {
     const env = transformEnv(t);

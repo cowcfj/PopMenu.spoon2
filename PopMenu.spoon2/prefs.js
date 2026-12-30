@@ -553,6 +553,8 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             if (result.ok) {
                 if (!item.id) pageIndex = Math.floor((categoryItems(settings).length - 1) / (lines - listHeader(settings).length));
                 refresh("");
+            } else if (result.error === "save") {
+                setStatus(t("Could not save settings.", "無法儲存設定。"));
             } else if (errors[result.error]) {
                 prompt(["name", "duplicate"].includes(result.error) ? "name" : "urlTemplate", result.error);
             }
@@ -687,7 +689,8 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             return [{
                 label: t(item.label, item.labelZh || item.label),
                 number: String(index + 1), id: item.id, icon: item.icon, enabled, index, pinned,
-                iconKey: item.group === "custom" ? `custom:${item.type}` : item.id,
+                iconKey: item.type === "app" ? `custom:app:${item.action.operation}` :
+                    item.group === "custom" ? `custom:${item.type}` : item.id,
                 groupId: pinned ? "pinned" : "other",
                 pinTitle: pinned ? t("Unpin", "取消釘選") : pins.length < initial.maxPins ? t("Pin", "釘選") : "",
                 togglePin() {
