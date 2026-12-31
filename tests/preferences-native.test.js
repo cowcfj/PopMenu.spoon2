@@ -665,7 +665,7 @@ test("preferences: three-way choices share one rounded frame, equal segments and
     const ui = preferences(t, { language: "zh-Hant" });
     ui.click("介面與語言");
     for (const [section, labels] of [
-        ["浮動按鈕", ["✓ 海洋藍", "琥珀金", "曜石黑"]], ["浮動按鈕", ["品牌", "≡ 選單", "ϟ 閃電"]],
+        ["浮動按鈕", ["✓ 海洋藍", "琥珀金", "曜石黑"]], ["浮動按鈕", ["標誌", "≡ 選單", "ϟ 閃電"]],
         ["介面與語言", ["自動", "標準", "緊湊"]], ["介面與語言", ["自動", "OpenCC", "macOS"]],
     ]) {
         ui.click(section);
@@ -699,7 +699,7 @@ test("preferences: localized appearance choices immediately preview the real bad
     choose("ϟ 閃電");
     assert.equal(ui.settings.badgeIcon, "bolt");
     assert.equal(ui.paint[2].coordinates.length, 6);
-    choose("品牌");
+    choose("標誌");
     assert.equal(ui.paint[2].image.template, false);
     choose("選單");
     assert.equal(ui.paint[2].type, "rectangle");
@@ -712,14 +712,49 @@ test("preferences: localized appearance choices immediately preview the real bad
 test("preferences: logo preview uses the supplied 16pt white artwork", (t) => {
     const ui = preferences(t, { language: "zh-Hant", badgeIcon: "menu" });
     ui.click("浮動按鈕");
-    const logo = ui.nodes("button").find(button => ["品牌", "✓ 品牌"].includes(button.label.value));
-    assert.ok(logo, "missing 品牌 choice");
+    const logo = ui.buttons("標誌")[0];
+    assert.ok(logo, "missing 標誌 choice");
+    assert.equal(surface(ui, ui.buttons("≡ 選單")[0]), "#0863CC");
     logo.press();
     assert.equal(ui.settings.badgeIcon, "sparkle");
     assert.deepEqual(ui.paint[2].frame, { x: 10, y: 7, w: 16, h: 16 });
     assert.equal(ui.paint[2].image.template, false);
 });
 
+
+for (const [language, tab, other, labels, interfaceStyle, saved] of [
+    ["zh-Hant", "浮動按鈕", "介面與語言", ["標誌", "≡ 選單", "ϟ 閃電"], "light", {}],
+    ["en", "Floating Badge", "Interface & Language", ["Logo", "≡ Menu", "ϟ Bolt"], "dark", { badgeIcon: "bolt" }],
+]) {
+    test(`preferences: ${language} badge segments mount A2.1 and clear reused rows`, t => {
+        const ui = preferences(t, { language, ...saved }, { ...smallScreen, interfaceStyle });
+        ui.click(tab);
+        const buttons = ui.children(ui.buttons(labels[1])[0].parent);
+        assert.deepEqual(buttons.map(b => b.label.value), labels);
+        const [logo, menu, bolt] = buttons;
+        const path = require.resolve("../PopMenu.spoon2/assets/popmenu-a21-badge.svg");
+        assert.match(require("node:fs").readFileSync(path, "utf8"), /<path .*d="M/);
+        const check = selected => {
+            const icons = artwork(ui, logo).filter(p => p.type === "image");
+            assert.deepEqual(icons.map(p => p.image.value), [path]);
+            assert.equal(icons[0].image.template, false);
+            const { x, y, w, h } = icons[0].frame;
+            assert.ok(w === 16 && h === 16 && x >= 0 && x + w < logo.size.w / 2 && y >= 0 && y + h <= logo.size.h);
+            const accent = interfaceStyle === "dark" ? "#126BCD" : "#0863CC";
+            assert.deepEqual(buttons.map(b => surface(ui, b) === accent), buttons.map(b => b === selected));
+            const backing = artwork(ui, logo).findLast(p => p.type === "rectangle" && p.frame.x <= x && p.frame.x + p.frame.w >= x + w);
+            assert.equal(backing.fillColor, accent);
+        };
+        check(saved.badgeIcon ? bolt : logo);
+        menu.press();
+        check(menu);
+        logo.press();
+        check(logo);
+        ui.click(other);
+        assert.ok(!artwork(ui, logo).some(p => p.type === "image"));
+        assert.ok(buttons.every(b => !labels.includes(b.label.value)));
+    });
+}
 
 function labelSpace(ui, label) {
     const text = ui.nodes("text").find(n => n.label.value === label);
