@@ -279,7 +279,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                     ["noir", t("Noir", "曜石黑"), "#262833"],
                 ]),
                 choices(settings, t("Badge Icon", "按鈕圖示"), "badgeIcon", [
-                    ["menu", t("≡ Menu", "≡ 選單")], ["sparkle", t("✦ Star", "✦ 星芒")], ["bolt", t("ϟ Bolt", "ϟ 閃電")],
+                    ["menu", t("≡ Menu", "≡ 選單")], ["sparkle", t("Logo", "品牌")], ["bolt", t("ϟ Bolt", "ϟ 閃電")],
                 ]),
                 withHelp(rowItem(t("Hover Open Delay", "懸停展開延遲"), `${Math.round(settings.hoverOpenDelay * 1000)} ms`, null, "−", () => set("hoverOpenDelay", Math.max(0.02, Number((settings.hoverOpenDelay - 0.01).toFixed(2)))), "+", () => set("hoverOpenDelay", Math.min(0.30, Number((settings.hoverOpenDelay + 0.01).toFixed(2)))),),
                     "How long the pointer rests on the badge before the menu opens.",

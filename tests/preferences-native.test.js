@@ -57,7 +57,7 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
     function image(name) {
         return { value: name, set(other) { ui.signalWrites++; this.value = other.value; } };
     }
-    globalThis.HSImage = { fromSymbol: image, fromAppBundle: image };
+    globalThis.HSImage = { fromSymbol: image, fromAppBundle: image, fromPath: image };
     globalThis.hs = {
         userdefaults: { get: () => structuredClone(ui.settings), set: (_, value) => { ui.settings = structuredClone(value); } },
         hostinfo: { interfaceStyle: () => screen.interfaceStyle || "light" },
@@ -665,7 +665,7 @@ test("preferences: three-way choices share one rounded frame, equal segments and
     const ui = preferences(t, { language: "zh-Hant" });
     ui.click("介面與語言");
     for (const [section, labels] of [
-        ["浮動按鈕", ["✓ 海洋藍", "琥珀金", "曜石黑"]], ["浮動按鈕", ["≡ 選單", "✦ 星芒", "ϟ 閃電"]],
+        ["浮動按鈕", ["✓ 海洋藍", "琥珀金", "曜石黑"]], ["浮動按鈕", ["品牌", "≡ 選單", "ϟ 閃電"]],
         ["介面與語言", ["自動", "標準", "緊湊"]], ["介面與語言", ["自動", "OpenCC", "macOS"]],
     ]) {
         ui.click(section);
@@ -677,8 +677,8 @@ test("preferences: three-way choices share one rounded frame, equal segments and
         assert.ok(buttons.every(Boolean), `split group: ${labels.join(" | ")}`);
         assert.equal(controls.gap, 0);
         const width = buttons[0].size.w;
-        assert.ok(width >= 96 && buttons.every(b => b.size.w === width && b.radius === 0));
-        assertSegmentFrame(ui, first, 3);
+        assert.ok(width >= (labels.length === 4 ? 64 : 96) && buttons.every(b => b.size.w === width && b.radius === 0));
+        assertSegmentFrame(ui, first, labels.length);
         ui.click("動作與排序");
         assert.equal(ui.buttons(labels[1]).length, 0);
     }
@@ -696,17 +696,28 @@ test("preferences: localized appearance choices immediately preview the real bad
     assert.equal(ui.settings.badgeTheme, "amber");
     assert.equal(ui.preview, true);
     const amber = ui.paint[1].fillGradientColors;
-    choose("閃電");
+    choose("ϟ 閃電");
     assert.equal(ui.settings.badgeIcon, "bolt");
     assert.equal(ui.paint[2].coordinates.length, 6);
-    choose("星芒");
-    assert.equal(ui.paint[2].coordinates.length, 8);
+    choose("品牌");
+    assert.equal(ui.paint[2].image.template, false);
     choose("選單");
     assert.equal(ui.paint[2].type, "rectangle");
     choose("海洋藍");
     assert.notDeepEqual(ui.paint[1].fillGradientColors, amber);
     choose("曜石黑");
     assert.equal(ui.settings.badgeTheme, "noir");
+});
+
+test("preferences: logo preview uses the supplied 16pt white artwork", (t) => {
+    const ui = preferences(t, { language: "zh-Hant", badgeIcon: "menu" });
+    ui.click("浮動按鈕");
+    const logo = ui.nodes("button").find(button => ["品牌", "✓ 品牌"].includes(button.label.value));
+    assert.ok(logo, "missing 品牌 choice");
+    logo.press();
+    assert.equal(ui.settings.badgeIcon, "sparkle");
+    assert.deepEqual(ui.paint[2].frame, { x: 10, y: 7, w: 16, h: 16 });
+    assert.equal(ui.paint[2].image.template, false);
 });
 
 
@@ -1226,11 +1237,11 @@ test("preferences: grouped settings share a fixed trailing column independent of
     }
 });
 
-test("preferences: English and middle choices each have one continuous pointer target", t => {
-    const ui = preferences(t, { language: "zh-Hant" });
+test("preferences: icon choices share continuous pointer targets", t => {
+    const ui = preferences(t, { language: "zh-Hant", badgeIcon: "menu" });
     ui.click("介面與語言");
     for (const [section, targets] of [["介面與語言", ["標準", "OpenCC", "English"]],
-        ["Floating Badge", ["Amber", "✦ Star"]]]) {
+        ["Floating Badge", ["Logo", "ϟ Bolt", "≡ Menu"]]]) {
         ui.click(section);
         for (const label of targets) {
             const button = ui.buttons(label)[0];
@@ -1238,21 +1249,20 @@ test("preferences: English and middle choices each have one continuous pointer t
             const column = group.parent.kind === "layer" ? group.parent : group.parent.parent;
             const strip = ui.children(column).at(-1);
             const cells = ui.children(strip);
-            const w = button.size.w;
-            let right = 0;
-            const hits = [];
-            for (const cell of cells.slice().reverse()) {
-                if (right < 2 * w && right + cell.size.w > w) hits.push(cell);
-                right += cell.size.w;
-            }
-            assert.equal(hits.reduce((sum, cell) => sum + cell.size.w, 0), w, label);
-            if (label === "English") hits[0].press();
-            else hits.at(-1).press();
+            const buttons = ui.children(button.parent).filter(node => node.kind === "button");
+            const buttonIndex = buttons.indexOf(button);
+            const segment = buttons.length === 2 ? buttonIndex + 1 : buttonIndex;
+            const hit = cells[segment < 2 ? segment : 2];
+            assert.ok(hit, `Missing pointer target for ${label}`);
+            const targetWidth = segment < 2 ? hit.size.w : cells.slice(2).reduce((sum, cell) => sum + cell.size.w, 0);
+            assert.equal(targetWidth, button.size.w, label);
+            hit.press();
             if (label === "English") assert.equal(ui.settings.language, "en");
             if (label === "標準") assert.equal(ui.settings.uiDensity, "standard");
             if (label === "OpenCC") assert.equal(ui.settings.zhConverterEngine, "opencc");
-            if (label === "Amber") assert.equal(ui.settings.badgeTheme, "amber");
-            if (label === "✦ Star") assert.equal(ui.settings.badgeIcon, "sparkle");
+            if (label === "Logo") assert.equal(ui.settings.badgeIcon, "sparkle");
+            if (label === "ϟ Bolt") assert.equal(ui.settings.badgeIcon, "bolt");
+            if (label === "≡ Menu") assert.equal(ui.settings.badgeIcon, "menu");
         }
         ui.click("Interface & Language");
     }
