@@ -413,6 +413,12 @@ test("preferences: validate density and appearance before persisting or painting
     assert.equal(saves(), 5);
 });
 
+test("preferences: legacy sparkle badge values remain accepted", () => {
+    const { controller, state } = makeController({ badgeIcon: "sparkle" });
+    controller.setPreference("badgeIcon", "sparkle");
+    assert.equal(state.settings.badgeIcon, "sparkle");
+});
+
 test("A2: transforms validate the operation and output, preserve ID and layout on edit", () => {
     const { controller: c, saves, state } = makeController();
     const draft = { type: "transform", name: "Clean", operation: "trim", output: "copy" };

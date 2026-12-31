@@ -240,7 +240,7 @@ function createDefaultSettings() {
         hoverOpenDelay: 0.07,
         badgeAutoHideSeconds: 4.5,
         badgeTheme: "blue",       // "blue" | "amber" | "noir"
-        badgeIcon: "menu",        // "menu" | "sparkle" | "bolt"
+        badgeIcon: "sparkle",     // "menu" | "sparkle" | "bolt" (sparkle is the Logo badge)
         showMenuBarIcon: true,    // Whether to show PopMenu icon in the macOS menu bar
         language: "en",           // "en" | "zh-Hant"
         uiFontSize: 14,           // Preferences window base font size (12-18 pt)
@@ -2088,8 +2088,6 @@ function openPopupMenu(session) {
 function buildBadgeElements(isHover) {
     const themeKey = state.settings.badgeTheme || "blue";
     const theme = BADGE_THEMES[themeKey] || BADGE_THEMES.blue;
-    const iconType = state.settings.badgeIcon || "menu";
-
     const elements = [
         // 0: Soft dark drop halo (keeps badge clearly separated over bright/white backgrounds)
         {
@@ -2117,11 +2115,28 @@ function buildBadgeElements(isHover) {
         },
     ];
 
+    const iconType = state.settings.badgeIcon || "sparkle";
     const white = { white: 1, alpha: 0.98 };
     const cx = BADGE_WIDTH / 2;
     const cy = (BADGE_HEIGHT - 2) / 2;
-
     if (iconType === "sparkle") {
+        try {
+            const image = HSImage.fromPath(`${__dirname}/assets/popmenu-a21-badge.svg`);
+            if (image) {
+                image.size = new HSSize(16, 16);
+                image.template = false;
+                elements.push({ type: "image", image, frame: { x: 10, y: 7, w: 16, h: 16 } });
+                return elements;
+            }
+        } catch (_) {}
+        return buildBadgeElementsForIcon(elements, "menu", white, cx, cy);
+    }
+    return buildBadgeElementsForIcon(elements, iconType, white, cx, cy);
+}
+
+function buildBadgeElementsForIcon(elements, iconType, white, cx, cy) {
+    const iconTypeSafe = iconType === "bolt" ? iconType : "menu";
+    if (iconTypeSafe === "sparkle") {
         // Crisp 4-point star (✦)
         elements.push({
             type: "segments",
@@ -2139,7 +2154,7 @@ function buildBadgeElements(isHover) {
                 { x: cx - 2.2, y: cy - 2.2 },
             ],
         });
-    } else if (iconType === "bolt") {
+    } else if (iconTypeSafe === "bolt") {
         // Crisp lightning bolt (⚡)
         elements.push({
             type: "segments",
