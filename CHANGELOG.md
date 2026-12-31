@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.3.0](https://github.com/cowcfj/PopMenu.spoon2/compare/v1.2.0...v1.3.0) (2026-12-31)
+
+
+### Features
+
+* add A2.1 menu bar logo ([#20](https://github.com/cowcfj/PopMenu.spoon2/issues/20)) ([3db7c1e](https://github.com/cowcfj/PopMenu.spoon2/commit/3db7c1e4e5e323717a9829f6263f64d4bb31d587))
+* add compact menus, shortcut output options and drag ordering in preferences ([#18](https://github.com/cowcfj/PopMenu.spoon2/issues/18)) ([af6191c](https://github.com/cowcfj/PopMenu.spoon2/commit/af6191c277d837a82468c5a4e6ca488c333ab883))
+* add custom actions, shareable action packs and optional app integrations ([#19](https://github.com/cowcfj/PopMenu.spoon2/issues/19)) ([ec0ebbe](https://github.com/cowcfj/PopMenu.spoon2/commit/ec0ebbe90c4eac520ad7bcb8e259a1792835da86))
+* add custom search templates and pinned actions ([#16](https://github.com/cowcfj/PopMenu.spoon2/issues/16)) ([f1bfd48](https://github.com/cowcfj/PopMenu.spoon2/commit/f1bfd4890eaa397b6947ad4a4eab7de0e48951d7))
+* add per-app automatic badge exclusions ([b64da08](https://github.com/cowcfj/PopMenu.spoon2/commit/b64da08fb5477f26ba6f2d2d8ce6de7de83849d7))
+* add per-app automatic badge exclusions ([bf4d739](https://github.com/cowcfj/PopMenu.spoon2/commit/bf4d73950c949d8be74694287063b28b2ee34674))
+* add running app picker for badge exclusions ([1d949cc](https://github.com/cowcfj/PopMenu.spoon2/commit/1d949cce77e3ebc4ea1baf6e2a6517084115ebb0))
+* expose running apps for exclusion picker ([4de983f](https://github.com/cowcfj/PopMenu.spoon2/commit/4de983f3ab5af3f97eefebe05061ebeddd8dfad3))
+* replace WebView preferences with a reusable native hs.ui window ([41ddd0d](https://github.com/cowcfj/PopMenu.spoon2/commit/41ddd0d84f3006b862d5825683c655a68de75cef))
+* replace WebView preferences with a reusable native hs.ui window ([54b9f1c](https://github.com/cowcfj/PopMenu.spoon2/commit/54b9f1cd3ebbddd23916ae171681719555c1aaf8))
+* use the A2.1 logo for the floating badge ([#21](https://github.com/cowcfj/PopMenu.spoon2/issues/21)) ([91cb27b](https://github.com/cowcfj/PopMenu.spoon2/commit/91cb27bc2110d06be721000d7895c43ed1427bc2))
+
+
+### Bug Fixes
+
+* preserve text selection on late activation of the same process ([e51c5e4](https://github.com/cowcfj/PopMenu.spoon2/commit/e51c5e4729b1b2ecd89e6ac589668286282317b7))
+* preserve text selection on late activation of the same process ([6730d19](https://github.com/cowcfj/PopMenu.spoon2/commit/6730d19a3c62ccd66a3237c62f86f9adb300264f))
+* prevent stale selection capture and preserve clipboard and action preferences ([#11](https://github.com/cowcfj/PopMenu.spoon2/issues/11)) ([773fb9e](https://github.com/cowcfj/PopMenu.spoon2/commit/773fb9eee07d78c6fd428fd077957eafc71a92ef))
+* show A2.1 logo option for floating badge icon ([#22](https://github.com/cowcfj/PopMenu.spoon2/issues/22)) ([c428cd9](https://github.com/cowcfj/PopMenu.spoon2/commit/c428cd95b0b6817b28f57093cf69c92453f9b2f7))
+* speed up running app picker icon loading ([c8d6b18](https://github.com/cowcfj/PopMenu.spoon2/commit/c8d6b18efa0e3f4636526d6e3363c67debba74c5))
+* validate generated preferences scripts ([eb84552](https://github.com/cowcfj/PopMenu.spoon2/commit/eb845524ec2c77e942e172f0417f89f0d9b26e62))
+
 ## [1.2.0](https://github.com/cowcfj/PopMenu.spoon2/compare/v1.1.0...v1.2.0) (2026-12-25)
 
 
