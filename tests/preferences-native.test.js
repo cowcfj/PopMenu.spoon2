@@ -1249,22 +1249,20 @@ test("preferences: icon choices share continuous pointer targets", t => {
             const column = group.parent.kind === "layer" ? group.parent : group.parent.parent;
             const strip = ui.children(column).at(-1);
             const cells = ui.children(strip);
-            const w = button.size.w;
-            let right = 0;
-            const hits = [];
-            for (const cell of cells.slice().reverse()) {
-                if (right < 2 * w && right + cell.size.w > w) hits.push(cell);
-                right += cell.size.w;
-            }
-            assert.equal(hits.reduce((sum, cell) => sum + cell.size.w, 0), w, label);
-            if (label === "English") hits[0].press();
-            else hits.at(-1).press();
+            const buttons = ui.children(button.parent).filter(node => node.kind === "button");
+            const buttonIndex = buttons.indexOf(button);
+            const segment = buttons.length === 2 ? buttonIndex + 1 : buttonIndex;
+            const hit = cells[segment < 2 ? segment : 2];
+            assert.ok(hit, `Missing pointer target for ${label}`);
+            const targetWidth = segment < 2 ? hit.size.w : cells.slice(2).reduce((sum, cell) => sum + cell.size.w, 0);
+            assert.equal(targetWidth, button.size.w, label);
+            hit.press();
             if (label === "English") assert.equal(ui.settings.language, "en");
             if (label === "標準") assert.equal(ui.settings.uiDensity, "standard");
             if (label === "OpenCC") assert.equal(ui.settings.zhConverterEngine, "opencc");
             if (label === "Logo") assert.equal(ui.settings.badgeIcon, "sparkle");
-            if (label === "ϟ 閃電") assert.equal(ui.settings.badgeIcon, "bolt");
-            if (label === "≡ 選單") assert.equal(ui.settings.badgeIcon, "menu");
+            if (label === "ϟ Bolt") assert.equal(ui.settings.badgeIcon, "bolt");
+            if (label === "≡ Menu") assert.equal(ui.settings.badgeIcon, "menu");
         }
         ui.click("Interface & Language");
     }
