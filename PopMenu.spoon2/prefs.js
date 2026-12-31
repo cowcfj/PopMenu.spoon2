@@ -129,7 +129,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     const set = (key, value) => { controller.setPreference(key, value); refresh(); };
     function choices(settings, label, key, options) {
         return { label, options: options.map(([value, title, color]) => ({
-            title, color, selected: value === settings[key],
+            title, color, selected: value === settings[key], logo: key === "badgeIcon" && value === "sparkle",
             select() {
                 if (value !== settings[key]) set(key, value);
                 if (key === "badgeTheme" || key === "badgeIcon") commands.previewBadge?.();
@@ -279,7 +279,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                     ["noir", t("Noir", "曜石黑"), "#262833"],
                 ]),
                 choices(settings, t("Badge Icon", "按鈕圖示"), "badgeIcon", [
-                    ["menu", t("≡ Menu", "≡ 選單")], ["sparkle", t("Logo", "品牌")], ["bolt", t("ϟ Bolt", "ϟ 閃電")],
+                    ["sparkle", t("Logo", "標誌")], ["menu", t("≡ Menu", "≡ 選單")], ["bolt", t("ϟ Bolt", "ϟ 閃電")],
                 ]),
                 withHelp(rowItem(t("Hover Open Delay", "懸停展開延遲"), `${Math.round(settings.hoverOpenDelay * 1000)} ms`, null, "−", () => set("hoverOpenDelay", Math.max(0.02, Number((settings.hoverOpenDelay - 0.01).toFixed(2)))), "+", () => set("hoverOpenDelay", Math.min(0.30, Number((settings.hoverOpenDelay + 0.01).toFixed(2)))),),
                     "How long the pointer rests on the badge before the menu opens.",
@@ -793,9 +793,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     // Cache only the decorative layer. Text, keyboard/AX buttons and hit targets
     // stay native; a window has just a few distinct colour/size combinations.
     const segmentImages = new Map();
-    function segmentImage(width, height, colors) {
+    function segmentImage(width, height, colors, logo) {
         if (!colors.some(Boolean)) return blank;
-        const key = [width, height, ...colors].join(":");
+        const key = [width, height, ...colors, logo].join(":");
         if (segmentImages.has(key)) return segmentImages.get(key);
         const w = width * colors.length;
         const canvas = hs.canvas.create({ x: 0, y: 0, w, h: height });
@@ -816,6 +816,16 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 if (i) rect(x, 1, 8, height - 2, color);
                 if (i < colors.length - 1) rect(x + width - 8, 1, 7, height - 2, color);
             });
+            if (logo) {
+                const image = HSImage.fromPath(`${__dirname}/assets/popmenu-a21-badge.svg`);
+                if (image) {
+                    image.template = false;
+                    const y = Math.floor((height - 16) / 2);
+                    // The badge artwork is white, including on the unselected light surface.
+                    if (colors[0] === neutral) rect(6, y - 2, 20, 20, accent, 5);
+                    parts.push({ type: "image", image, frame: { x: 8, y, w: 16, h: 16 } });
+                }
+            }
             canvas.replaceElements(parts);
             const image = canvas.imageFromCanvas();
             segmentImages.set(key, image);
@@ -840,7 +850,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 draw(...item);
                 return item[0] ? item[2] || neutral : null;
             });
-            update(background, segmentImage(width, height, colors));
+            update(background, segmentImage(width, height, colors, items[0]?.[3]));
         };
         render.press = buttons.map(b => b.press);
         return render;
@@ -1079,7 +1089,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             update(detail, !item?.onValue ? item?.value || "" : "");
             const choice = (option) => {
                 const marker = option.selected && option.color ? "✓ " : "";
-                return [marker + option.title, option.select, option.color || (option.selected ? accent : neutral)];
+                return [marker + option.title, option.select, option.color || (option.selected ? accent : neutral), option.logo];
             };
             const list = item?.options;
             threeWay = list?.length === 3;
