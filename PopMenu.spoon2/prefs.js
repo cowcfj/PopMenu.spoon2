@@ -511,7 +511,6 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     function editCustomAction(item = {}) {
         invalidate();
         const draft = item.type ? { ...item } : { type: "shortcut", output: "copy" };
-        if (item.type === "shortcut") draft.shortcutName = controller.getScannedShortcutName(item.shortcutId) || item.shortcutName;
         let named = !!item.id;
         const { settings, transformNames, transformOutputs, shortcutOutputs } = controller.getPreferencesSnapshot();
         const example = "香港 Travel ↔ %E9%A6%99%E6%B8%AF%20Travel";
@@ -623,6 +622,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 rowItem(`HTTPS · ${draft.urlTemplate || "{text}"}`, t("Template…", "範本…"), () => prompt("urlTemplate")), name,
             ];
             const shortcut = draft.type === "shortcut";
+            if (shortcut && draft.shortcutId) draft.shortcutName = controller.getScannedShortcutName(draft.shortcutId) || draft.shortcutName;
             const target = shortcut ? [draft.shortcutName, draft.shortcutId].filter(Boolean).join(" · ")
                 : draft.operation && t(...transformNames[draft.operation]);
             const type = shortcut ? t("macOS Shortcut", "macOS 捷徑") : t("Text Transform", "文字轉換");

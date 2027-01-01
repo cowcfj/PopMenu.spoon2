@@ -1042,6 +1042,28 @@ function addShortcut(ui, alias) {
     ui.click("Choose…");
 }
 
+test("A3: cancelling the chooser shows and saves the renamed shortcut in the same editor", async t => {
+    const action = { id: "custom:1", type: "shortcut", name: "Alias", shortcutId: "a", shortcutName: "Old", output: "copy" };
+    const ui = preferences(t, { customActions: [action] });
+    const tasks = mockTasks();
+    const save = hs.userdefaults.set;
+    let writes = 0;
+    hs.userdefaults.set = (...args) => { writes++; save(...args); };
+    ui.click("Custom Actions & Search");
+    ui.click("Edit…");
+    ui.click("Choose…");
+    tasks.resolve(0, "a\x1fNew");
+    await finishCommand();
+    ui.chooser.onSelect(null);
+    const target = ui.texts().find(text => text.startsWith("macOS Shortcut · "));
+    ui.click("Preview");
+    assert.equal(writes, 0);
+    ui.click("Save");
+    assert.equal(writes, 1);
+    assert.deepEqual(ui.settings.customActions, [{ ...action, shortcutName: "New", output: "preview" }]);
+    assert.equal(target, `macOS Shortcut · ${ui.settings.customActions[0].shortcutName} · a`);
+});
+
 for (const match of [true, false]) {
     test(`A3: output-only edit after cancelled scan with ${match ? "matching" : "missing"} ID`, async t => {
         const first = { id: "custom:1", type: "shortcut", name: "Alias", shortcutId: "a", shortcutName: "Old", output: "copy" };
