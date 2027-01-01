@@ -127,8 +127,12 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
     ui.window = window;
     ui.spoon = spoon;
     if (controller) {
-        ui.frame = { w: 660, h: 780 };
-        createPreferencesView(window, controller, commands);
+        hs.ui.window({ w: 660, h: 780 });
+        const view = createPreferencesView(window, controller, commands, undefined, {
+            tab: "general", section: "customActions", category: "actions",
+        });
+        view.refresh("");
+        window.show();
     } else {
         spoon.init();
         spoon.openPreferencesWindow();
@@ -1033,8 +1037,73 @@ test("preferences: delayed import must not reopen a hidden window", async (t) =>
 
 function addShortcut(ui, alias) {
     ui.click("Add Action");
-    choose(ui, "macOS Shortcut");
+    ui.click("Rename…");
     ui.submit(0, alias);
+    ui.click("Choose…");
+}
+
+test("A3: cancelling the chooser shows and saves the renamed shortcut in the same editor", async t => {
+    const action = { id: "custom:1", type: "shortcut", name: "Alias", shortcutId: "a", shortcutName: "Old", output: "copy" };
+    const ui = preferences(t, { customActions: [action] });
+    const tasks = mockTasks();
+    const save = hs.userdefaults.set;
+    let writes = 0;
+    hs.userdefaults.set = (...args) => { writes++; save(...args); };
+    ui.click("Custom Actions & Search");
+    ui.click("Edit…");
+    ui.click("Choose…");
+    tasks.resolve(0, "a\x1fNew");
+    await finishCommand();
+    ui.chooser.onSelect(null);
+    const target = ui.texts().find(text => text.startsWith("macOS Shortcut · "));
+    ui.click("Preview");
+    assert.equal(writes, 0);
+    ui.click("Save");
+    assert.equal(writes, 1);
+    assert.deepEqual(ui.settings.customActions, [{ ...action, shortcutName: "New", output: "preview" }]);
+    assert.equal(target, `macOS Shortcut · ${ui.settings.customActions[0].shortcutName} · a`);
+});
+
+for (const match of [true, false]) {
+    test(`A3: output-only edit after cancelled scan with ${match ? "matching" : "missing"} ID`, async t => {
+        const first = { id: "custom:1", type: "shortcut", name: "Alias", shortcutId: "a", shortcutName: "Old", output: "copy" };
+        const other = { ...first, id: "custom:2", name: "Other", shortcutId: "b", shortcutName: "Second" };
+        const settings = { language: "en", uiFontSize: 14, actionOrder: [first.id, other.id], actionEnabled: {},
+            pinnedActionIds: [], customActions: structuredClone([first, other]) };
+        let attempts = 0;
+        const controller = require(spoonPath).__test.createPreferencesController({
+            state: { settings }, actionDefs: [], openccPath: () => null,
+            saveSettings: () => assert.fail("Scan must not persist settings"),
+            persistSettings: () => ++attempts === 2,
+        });
+        const payloads = [];
+        const save = controller.saveCustomAction;
+        controller.saveCustomAction = draft => {
+            payloads.push({ ...draft });
+            return save(draft);
+        };
+        const shortcuts = [{ id: match ? "a" : "c", name: "New" }, { id: "b", name: "Updated" }];
+        const ui = preferences(t, settings, undefined, controller, { scanShortcuts: async () => ({ ok: true, shortcuts }) });
+        ui.click("Edit…");
+        ui.click("Choose…");
+        await finishCommand();
+        ui.chooser.onSelect(null);
+        ui.click("Cancel");
+        assert.equal(attempts, 0);
+        assert.deepEqual(settings.customActions, [first, other]);
+        ui.click("Edit…");
+        const target = ui.texts().find(text => text.startsWith("macOS Shortcut · "));
+        ui.click("Preview");
+        ui.click("Save");
+        assert.equal(attempts, 1);
+        assert.deepEqual(settings.customActions, [first, other]);
+        ui.click("Save");
+        const expected = { ...first, shortcutName: match ? "New" : "Old", output: "preview" };
+        assert.deepEqual({ target, payloads }, {
+            target: `macOS Shortcut · ${expected.shortcutName} · a`, payloads: [expected, expected],
+        });
+        assert.deepEqual(settings.customActions, [expected, other]);
+    });
 }
 
 test("A3: independent toggle, order and pin after choosing same-name shortcuts", async t => {
@@ -1047,11 +1116,11 @@ test("A3: independent toggle, order and pin after choosing same-name shortcuts",
         await finishCommand();
         assert.deepEqual(ui.chooser.choices.map(c => c.subText), ["a", "b"]);
         ui.chooser.onSelect(ui.chooser.choices[i]);
-        assert.deepEqual(ui.chooser.choices.map(c => c.text), ["✓ Copy", "Preview", "Replace", "Ignore"]);
-        choose(ui, i ? "Ignore" : "Replace");
-        assert.match(ui.dialog, /Note/);
+        for (const label of ["Copy", "Preview", "Replace", "Ignore"]) assert.equal(ui.buttons(label).length, 1);
+        assert.ok(ui.texts().some(text => text.includes(`macOS Shortcut · Note · ${i ? "b" : "a"}`)));
+        ui.click(i ? "Ignore" : "Replace");
         assert.equal(ui.settings.customActions?.length || 0, i);
-        ui.confirm(0);
+        ui.click("Save");
     }
     const [a,b] = ui.settings.customActions;
     assert.deepEqual([a.shortcutId, b.shortcutId, a.output, b.output], ["a", "b", "replace", "ignore"]);
@@ -1076,26 +1145,34 @@ test("A3: drag a migrated shortcut between built-ins", t => {
 });
 
 test("A3: successful scan preserves aliases, missing IDs and last result on failure", async t => {
-    const ui = preferences(t, { enabledShortcuts: [{ id: "a", name: "Old" }, { id: "b", name: "Lost" }] });
+    const actions = [
+        { id: "custom:1", type: "shortcut", name: "Alias", shortcutId: "a", shortcutName: "Old", output: "copy" },
+        { id: "custom:2", type: "shortcut", name: "Other", shortcutId: "b", shortcutName: "Lost", output: "copy" },
+    ];
+    const ui = preferences(t, { customActions: actions });
     ui.click("Custom Actions & Search");
     const tasks = mockTasks();
-    addShortcut(ui, "Cancel");
+    ui.click("Edit…"); ui.click("Choose…");
     tasks.resolve(0, "a\x1fNew\x1ec\x1fLost");
     await finishCommand();
     ui.chooser.onSelect(null);
-    assert.ok(ui.texts().some(s => s.includes("Old") && s.includes("New")));
-    assert.ok(ui.texts().some(s => s.includes("Lost") && s.includes("Not found")));
-    assert.deepEqual(ui.settings.customActions.map(a => a.shortcutId), ["a", "b"]);
-    addShortcut(ui, "Try again");
+    ui.click("Cancel");
+    assert.ok(ui.texts().some(s => s.includes("Alias · macOS Shortcut · New")));
+    assert.ok(ui.texts().some(s => s.includes("Other · macOS Shortcut · Not found · Lost")));
+    assert.deepEqual(ui.settings.customActions, actions);
+    ui.click("Edit…"); ui.click("Choose…");
     tasks.resolve(1, "", 1, "private error");
     await finishCommand();
     assert.match(ui.texts().join(), /Shortcuts Events/);
     assert.doesNotMatch(ui.texts().join(), /private error/);
+    ui.click("Cancel");
     assert.match(ui.texts().join(), /Not found/);
-    ui.click("Edit…"); ui.submit(0, "Changed");
+    ui.click("Edit…");
+    ui.click("Choose…");
     tasks.resolve(2, "a\x1fNew"); await finishCommand();
-    choose(ui, "New"); choose(ui, "Ignore"); ui.confirm(1);
-    assert.equal(ui.settings.customActions[0].name, "Old");
+    choose(ui, "New"); ui.click("Ignore"); ui.click("Save");
+    assert.equal(ui.settings.customActions[0].name, "Alias");
+    assert.equal(ui.settings.customActions[0].shortcutName, "New");
 });
 
 for (const leave of ["page", "hide", "tab", "newer scan"]) {
@@ -1105,10 +1182,14 @@ for (const leave of ["page", "hide", "tab", "newer scan"]) {
         ui.click("Custom Actions & Search");
         const tasks = mockTasks();
         addShortcut(ui, "Stale");
-        if (leave === "page") ui.click("Next");
+        if (leave === "page") ui.click("Interface & Language");
         if (leave === "hide") { ui.window.hide(); ui.spoon.openPreferencesWindow(); }
         if (leave === "tab") ui.click("Actions & Order");
-        if (leave === "newer scan") { addShortcut(ui, "Current"); tasks.resolve(1, "a\x1fNew"); await finishCommand(); }
+        if (leave === "newer scan") {
+            ui.click("Choose…");
+            tasks.resolve(1, "a\x1fNew");
+            await finishCommand();
+        }
         const before = structuredClone(ui.settings), chooser = ui.chooser;
         tasks.resolve(0, "a\x1fStale"); await finishCommand();
         assert.deepEqual(ui.settings, before);
@@ -1122,10 +1203,14 @@ test("A3: empty scans and denied permissions are distinct in Traditional Chinese
     ui.click("自訂動作與搜尋");
     const tasks = mockTasks();
     for (const i of [0,1]) {
-        ui.click("新增動作"); choose(ui, "macOS 捷徑"); ui.submit(0, "動作");
+        ui.click("新增動作");
+        ui.click("改名…");
+        ui.submit(0, "動作");
+        ui.click("選擇…");
         tasks.resolve(i, "", i, "private error"); await finishCommand();
         assert.match(ui.texts().join(), i ? /自動化.*Shortcuts Events/ : /找不到可接收輸入/);
         assert.doesNotMatch(ui.texts().join(), /private error/);
+        ui.click("取消");
     }
 });
 
@@ -1860,21 +1945,29 @@ test("preferences: retry a failed single action save with the same draft until i
     ui.click("Custom Actions & Search");
     ui.click("Search (0)");
     const persist = hs.userdefaults.set;
-    hs.userdefaults.set = () => false;
+    let attempts = 0;
+    hs.userdefaults.set = () => { attempts++; return false; };
     ui.click("Add Search");
+    ui.click("Rename…");
     ui.submit(0, "Docs");
+    ui.click("Template…");
     const urlTemplate = "https://docs.example.org/{text}";
     ui.submit(0, urlTemplate);
+    ui.click("Save");
+    assert.equal(attempts, 1);
+    assert.ok(ui.texts().some(text => text.includes("Could not save")));
+    assert.ok(ui.texts().includes("Name · Docs"));
+    assert.ok(ui.texts().includes(`HTTPS · ${urlTemplate}`));
+    assert.equal(ui.buttons("Delete").length, 0);
+    assert.equal(ui.settings.customActions?.length || 0, 0);
+    assert.equal(ui.dialog, undefined);
+    ui.click("Save");
+    assert.equal(attempts, 2);
     assert.ok(ui.texts().some(text => text.includes("Could not save")));
     assert.equal(ui.buttons("Delete").length, 0);
-    assert.deepEqual(ui.dialogButtons, ["Retry", "Cancel"]);
-    assert.match(ui.dialog, /Could not save settings/);
-    const firstRetry = ui.confirm;
-    firstRetry(0);
-    assert.notEqual(ui.confirm, firstRetry);
-    assert.equal(ui.buttons("Delete").length, 0);
     hs.userdefaults.set = persist;
-    ui.confirm(0);
+    ui.click("Save");
+    assert.equal(attempts, 2);
     assert.equal(ui.settings.customActions.length, 1);
     assert.equal(ui.settings.customActions[0].name, "Docs");
     assert.equal(ui.settings.customActions[0].urlTemplate, urlTemplate);
@@ -1909,33 +2002,54 @@ test("preferences: add edit delete search, preserve invalid drafts and confirm d
     ui.click("Search (0)");
     assert.equal(ui.buttons("Delete").length, 0);
     ui.click("Add Search");
+    ui.click("Rename…");
     ui.submit(1, "Cancel");
+    assert.deepEqual(ui.settings, {});
+    ui.click("Cancel");
     ui.click("Add Search");
+    ui.click("Rename…");
     ui.submit(0, "Canceled");
+    ui.click("Template…");
     ui.submit(1, "");
     assert.deepEqual(ui.settings, {});
+    ui.click("Cancel");
     ui.click("Add Search");
+    ui.click("Rename…");
     ui.submit(0, "Docs");
+    ui.click("Template…");
     assert.match(ui.prompt, /\{text\}/);
     ui.submit(0, "http://bad.org/{text}");
+    ui.click("Save");
+    assert.ok(ui.texts().some(text => text.includes("Use a valid HTTPS URL without credentials or fragments.")));
+    ui.click("Template…");
     assert.equal(ui.prefill, "http://bad.org/{text}");
     assert.match(ui.prompt, /HTTPS/);
     ui.submit(0, "https://docs.example.org/../{text}");
+    ui.click("Save");
+    assert.ok(ui.texts().some(text => text.includes("Remove . or .. path segments, including encoded dots.")));
+    ui.click("Template…");
     assert.equal(ui.prefill, "https://docs.example.org/../{text}");
-    assert.match(ui.prompt, /\.\./);
+    assert.match(ui.texts().join(), /Remove \. or \.\./);
     const template = "https://docs.example.org/{text}";
     ui.submit(0, template);
+    ui.click("Save");
     assert.equal(ui.settings.customActions[0].name, "Docs");
+    assert.equal(ui.settings.customActions[0].urlTemplate, template);
     assert.ok(ui.texts().includes("Docs · docs.example.org"));
     const created = ui.created;
     ui.click("Edit…");
+    ui.click("Rename…");
     assert.equal(ui.prefill, "Docs");
     ui.submit(0, "Copy");
+    ui.click("Template…");
     assert.equal(ui.prefill, template);
     ui.submit(0, template);
+    ui.click("Save");
+    assert.match(ui.texts().join(), /already/i);
+    ui.click("Rename…");
     assert.equal(ui.prefill, "Copy");
-    assert.match(ui.prompt, /already/i);
     ui.submit(0, "Manual");
+    ui.click("Save");
     assert.ok(ui.texts().includes("Manual · docs.example.org"));
     ui.click("Actions & Order");
     actionRow(ui, "Manual");
@@ -2074,15 +2188,19 @@ test("preferences: retired edits, choosers and confirmations cannot mutate or re
     const ui = preferences(t, saved, { x: 0, y: 0, w: 880, h: 568 });
     ui.click("Custom Actions & Search");
     ui.click("Add Search");
+    ui.click("Rename…");
     const name = ui.submit;
-    ui.click("Next");
+    ui.click("Custom Actions & Search");
     name(0, "old name");
     assert.ok(ui.submit === name);
     ui.click("Edit…");
+    ui.click("Rename…");
     ui.submit(0, "old edit");
+    ui.click("Template…");
     const url = ui.submit;
-    ui.click("Previous");
+    ui.click("Custom Actions & Search");
     url(0, "https://old.example.org/{text}");
+    assert.deepEqual(ui.settings, saved);
     ui.click("Delete");
     const confirm = ui.confirm;
     ui.click("Interface & Language");
@@ -2098,7 +2216,9 @@ test("preferences: retired edits, choosers and confirmations cannot mutate or re
     assert.equal(ui.shown, shown);
     ui.click("Custom Actions & Search");
     ui.click("Edit…");
+    ui.click("Rename…");
     ui.submit(0, "destroyed");
+    ui.click("Template…");
     const submit = ui.submit;
     ui.spoon.stop();
     submit(0, "https://old.example.org/{text}");
@@ -2213,8 +2333,11 @@ test("backup: export reset import restores shortcuts, search and pins with both 
     ui.click("Custom Actions & Search");
     ui.click("Search (0)");
     ui.click("Add Search");
+    ui.click("Rename…");
     ui.submit(0, "Docs");
+    ui.click("Template…");
     ui.submit(0, "https://example.org/search?q={text}");
+    ui.click("Save");
     ui.click("Actions & Order");
     const row = actionRow(ui, "Docs");
     const original = ui.settings.actionOrder.indexOf("custom:2");
@@ -2257,7 +2380,9 @@ test("backup: same-size replacement renews definitions and invalidates pending e
     const finish = mockFileDialog();
     ui.click("Custom Actions & Search");
     ui.click("Edit…");
+    ui.click("Rename…");
     ui.submit(0, "Retired");
+    ui.click("Template…");
     const pending = ui.submit;
     const replacement = { id: "custom:5", name: "New", urlTemplate: "https://docs.example.org/{text}" };
     const load = async fields => {
@@ -2316,8 +2441,11 @@ test("backup: late import cannot replace a newer edit after leaving the page", a
     await finishCommand();
     ui.click("Custom Actions & Search");
     ui.click("Edit…");
+    ui.click("Rename…");
     ui.submit(0, "Newer");
+    ui.click("Template…");
     ui.submit(0, "https://example.org/{text}");
+    ui.click("Save");
     resolveRead({ success: true, result: '{"customSearches":[]}' });
     await finishCommand();
     assert.equal(ui.settings.customActions[0]?.name, "Newer");
@@ -2328,11 +2456,16 @@ test("A2: native transform draft is saved only after confirmation, edits keep ty
     const ui = preferences(t);
     ui.click("Custom Actions & Search");
     ui.click("Add Action");
-    ui.chooser.onSelect(null);
+    assert.equal(ui.buttons("Shortcut").length, 1);
+    assert.equal(ui.buttons("Transform").length, 1);
+    ui.click("Cancel");
+    assert.deepEqual(ui.settings, {});
     for (const index of [1, 0]) {
         ui.click("Add Action");
-        choose(ui, "Text Transform");
+        ui.click("Transform");
+        ui.click("Rename…");
         ui.submit(0, "Clean");
+        ui.click("Choose…");
         assert.equal(ui.chooser.choices.length, 10);
         for (const title of ["URL Encode", "URL Decode"]) {
             const hint = ui.chooser.choices.find(c => c.text.includes(title)).subText;
@@ -2341,30 +2474,37 @@ test("A2: native transform draft is saved only after confirmation, edits keep ty
         }
         assert.match(ui.chooser.choices.find(c => c.text === "Remove Line Breaks").subText, /PDF/);
         choose(ui, "Remove Line Breaks");
-        assert.deepEqual(ui.chooser.choices.map(c => c.text), ["Copy", "Preview", "Replace"]);
-        choose(ui, "Replace");
-        assert.match(ui.dialog, /Clean/);
-        assert.match(ui.dialog, /Remove Line Breaks/);
-        assert.match(ui.dialog, /Replace/);
+        assert.deepEqual(["Copy", "Preview", "Replace"].map(label => ui.buttons(label).length), [1, 1, 1]);
+        assert.equal(ui.buttons("Ignore").length, 0);
+        ui.click("Replace");
+        assert.ok(ui.texts().includes("Name · Clean"));
+        assert.ok(ui.texts().includes("Text Transform · Remove Line Breaks"));
+        assert.ok(ui.texts().includes("Output"));
         assert.deepEqual(ui.settings, {});
-        ui.confirm(index);
+        if (index) ui.click("Cancel");
+        else ui.click("Save");
     }
     const item = { id: "custom:1", name: "Clean", type: "transform", operation: "removeLineBreaks", output: "replace" };
     assert.deepEqual(ui.settings.customActions, [item]);
     ui.click("Edit…");
+    ui.click("Rename…");
     assert.equal(ui.prefill, "Clean");
     ui.submit(0, "Clean");
+    ui.click("Choose…");
     choose(ui, "Uppercase");
-    choose(ui, "Copy");
-    ui.confirm(0);
+    ui.click("Copy");
+    ui.click("Save");
     assert.deepEqual(ui.settings.customActions, [{ ...item, operation: "uppercase", output: "copy" }]);
     ui.click("Edit…");
+    ui.click("Rename…");
     ui.submit(0, "Late");
+    ui.click("Choose…");
     choose(ui, "Lowercase");
-    choose(ui, "Preview");
-    const late = ui.confirm;
+    ui.click("Preview");
+    const late = ui.buttons("Save")[0];
     ui.click("Actions & Order");
-    late(0);
+    late.press();
+    assert.deepEqual(ui.settings.customActions, [{ ...item, operation: "uppercase", output: "copy" }]);
     actionRow(ui, "Clean");
     ui.click("Custom Actions & Search");
     ui.click("Delete");
@@ -2377,8 +2517,10 @@ test("A2: Traditional Chinese transform chooser includes URL and PDF guidance", 
     ui.click("自訂動作與搜尋");
     assert.ok(ui.texts().includes("自訂動作與搜尋"));
     ui.click("新增動作");
-    choose(ui, "文字轉換");
+    ui.click("文字轉換");
+    ui.click("改名…");
     ui.submit(0, "測試");
+    ui.click("選擇…");
     for (const name of ["網址文字編碼", "還原網址文字", "移除換行"]) {
         assert.match(ui.chooser.choices.find(c => c.text.includes(name)).subText, /香港 Travel|PDF/);
     }
@@ -2575,14 +2717,19 @@ test("D1: categories show distinct rows and add flows without changing order", t
     assert.match(ui.texts().join(), /Tidy · Text Transform/);
     assert.doesNotMatch(ui.texts().join(), /research.example.org/);
     ui.click("Add Action");
-    assert.deepEqual(ui.chooser.choices.map(c => c.text), ["macOS Shortcut", "Text Transform"]);
-    ui.chooser.onSelect(null);
+    assert.equal(ui.buttons("Shortcut").length, 1);
+    assert.equal(ui.buttons("Transform").length, 1);
+    ui.click("Cancel");
     ui.click("Search (1)");
     assert.equal(ui.buttons("Edit…").length, 1);
     assert.ok(ui.texts().includes("Research · research.example.org"));
     ui.click("Add Search");
+    ui.click("Rename…");
     assert.match(ui.prompt, /Search name/);
-    ui.submit(0, "Docs"); ui.submit(0, "https://docs.example.org/?q={text}");
+    ui.submit(0, "Docs");
+    ui.click("Template…");
+    ui.submit(0, "https://docs.example.org/?q={text}");
+    ui.click("Save");
     assert.deepEqual(ui.settings.customActions.slice(0, 3), customActions);
     assert.equal(ui.settings.customActions[3].type, "search");
     assert.ok(ui.texts().includes("Docs · docs.example.org"));
@@ -2593,19 +2740,15 @@ test("D1: categories show distinct rows and add flows without changing order", t
 test("D1: switching category retires old callbacks and scopes the new page", async t => {
     const ui = preferences(t, { language: "zh-Hant", customSearches: sites(7) }, smallScreen);
     ui.click("自訂動作與搜尋");
-    ui.click("下一頁"); ui.click("編輯…"); ui.submit(0, "舊名稱");
-    const before = structuredClone(ui.settings), stale = ui.submit;
+    const before = structuredClone(ui.settings);
+    ui.click("編輯…"); ui.click("範本…");
+    const stale = ui.submit;
+    stale(1, "https://new.example.org/q={text}");
+    ui.click("自訂動作與搜尋");
+    ui.click("自訂搜尋 (7)");
     ui.click("自訂動作 (0)");
-    stale(0, "https://new.example.org/q={text}");
     assert.equal(ui.buttons("上一頁").length, 0);
     assert.match(ui.texts().join(), /尚未新增自訂動作/);
-    const tasks = mockTasks();
-    ui.click("新增動作"); choose(ui, "macOS 捷徑"); ui.submit(0, "晚到");
-    const chooser = ui.chooser;
-    ui.click("自訂搜尋 (7)");
-    tasks.resolve(0, "A\x1fLate"); await finishCommand();
-    assert.equal(ui.chooser, chooser);
-    assert.match(ui.texts().join(), /Site 1 · site1.example.org/);
     assert.deepEqual(ui.settings, before);
 });
 

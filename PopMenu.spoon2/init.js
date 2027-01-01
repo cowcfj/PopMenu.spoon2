@@ -188,7 +188,8 @@ function getActionDefs(settings, builtIns = ACTION_DEFS, scanned) {
         if (type === "shortcut") {
             const missing = !!action.shortcutId && scanned && !scanned.has(action.shortcutId);
             const status = !action.shortcutId ? ["Unbound", "尚未綁定"] : missing ? ["Not found", "未找到"] : null;
-            const description = lang => [status?.[lang], action.shortcutName, SHORTCUT_OUTPUTS[action.output][lang]].filter(Boolean).join(" · ");
+            const actualName = scanned?.get(action.shortcutId) || action.shortcutName;
+            const description = lang => [status?.[lang], actualName, SHORTCUT_OUTPUTS[action.output][lang]].filter(Boolean).join(" · ");
             return { id, type, action, label: name, labelZh: name, group: "custom", unavailable: !!status,
                 desc: description(0), descZh: description(1), icon: () => makeSymbolIcon("square.stack.3d.up") };
         }
@@ -2724,7 +2725,8 @@ function createPreferencesController(deps) {
         for (const item of actions) if (item !== existing) names.add(item.name.toLowerCase());
         const result = validateCustomAction(input, names);
         if (!result.ok) return result;
-        const { action } = result;
+        const scannedName = result.action.type === "shortcut" && currentState.scannedShortcuts?.get(result.action.shortcutId);
+        const action = scannedName ? { ...result.action, shortcutName: scannedName } : result.action;
         if (action.type === "shortcut" && !action.shortcutId) return { ok: false, error: "shortcut" };
         const changes = { customActions: [...actions] };
         if (existing) {
@@ -2827,7 +2829,7 @@ function createPreferencesController(deps) {
         }
     }
 
-    function syncShortcutNames(shortcuts) {
+    function syncShortcutNames(shortcuts, { preview = false } = {}) {
         const names = new Map(shortcuts.map(item => [item.id, item.name]));
         currentState.scannedShortcuts = names;
         let changed = false;
@@ -2835,7 +2837,7 @@ function createPreferencesController(deps) {
             if (item.type !== "shortcut" || !item.shortcutId) continue;
             const name = names.get(item.shortcutId);
             if (!name) deps.invalidateShortcutOutput?.(item.id);
-            else if (name !== item.shortcutName) {
+            else if (!preview && name !== item.shortcutName) {
                 item.shortcutName = name;
                 changed = true;
             }
@@ -2872,6 +2874,7 @@ function createPreferencesController(deps) {
             currentVersion: deps.currentVersion,
         }),
         setPreference,
+        validateSearchTemplate,
         saveCustomAction,
         removeCustomAction,
         removeCustomActions,
@@ -2882,6 +2885,7 @@ function createPreferencesController(deps) {
         resetPreferences,
         listRunningApps,
         loadRunningAppIcon,
+        getScannedShortcutName: id => currentState.scannedShortcuts?.get(id),
         syncShortcutNames,
     };
 }

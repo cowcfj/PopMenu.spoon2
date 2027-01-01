@@ -93,6 +93,18 @@ for (const editing of [false, true]) {
     });
 }
 
+test("shortcut edit uses the latest scanned name only when saved", () => {
+    const id = "custom:1";
+    const original = { id, type: "shortcut", name: "Run", shortcutId: "shortcut:a", shortcutName: "Old", output: "copy" };
+    const { controller, state } = makeController({ customActions: [original], actionOrder: [id] }, {
+        persistSettings: () => true,
+    });
+    controller.syncShortcutNames([{ id: original.shortcutId, name: "New" }], { preview: true });
+    assert.deepEqual(controller.saveCustomAction({ ...original, output: "preview" }), { ok: true, id });
+    assert.equal(state.settings.customActions[0].shortcutName, "New");
+    assert.equal(state.settings.customActions[0].output, "preview");
+});
+
 test("A1: edit preserves id and order", () => {
     const legacy = { id: "custom:1", type: "search", name: "Copy RGB", urlTemplate };
     const other = { ...legacy, id: "custom:3", name: "Docs" };
@@ -328,6 +340,10 @@ test("A3: scans update actual names by ID, never aliases or missing bindings", (
     c.saveCustomAction({ ...input, name: "Other", shortcutId: "b", output: "ignore" });
     assert.equal(saves(), 2);
     const scan = [{ id: "a", name: "New" }, { id: "other", name: "First" }];
+    c.syncShortcutNames(scan, { preview: true });
+    assert.equal(saves(), 2);
+    assert.equal(state.settings.customActions[0].shortcutName, "First");
+    assert.match(c.getPreferencesSnapshot().actionDefs.at(-2).desc, /New/);
     c.syncShortcutNames(scan);
     c.syncShortcutNames(scan);
     assert.equal(saves(), 3);
