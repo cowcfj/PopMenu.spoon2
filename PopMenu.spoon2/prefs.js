@@ -102,6 +102,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     let category = navigation.category || "actions";
     let generation = 0;
     let sharing = null;
+    let editor = null;
     function clearHelp() {
         hovered = pinnedHelp = "";
         showHint();
@@ -116,6 +117,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     }
     function retire() {
         shown = false;
+        editor = null;
         sharing = null;
         resetGeometry();
         invalidate();
@@ -337,7 +339,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         if (!current()) return;
         if (!result?.ok) return setStatus(t("Scan failed. Check Automation → Shortcuts Events.", "掃描失敗，請確認「自動化 → Shortcuts Events」權限。"));
         const { shortcuts } = result;
-        controller.syncShortcutNames(shortcuts);
+        controller.syncShortcutNames(shortcuts, { preview: true });
         refresh("");
         if (!shortcuts.length) return setStatus(t("No shortcuts accepting input found.", "找不到可接收輸入的捷徑。"));
         const chooser = hs.chooser.create().setChoices(shortcuts.map(({ id, name }) => ({ text: name, subText: id })));
@@ -370,6 +372,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
 
     function openSidebar(key) {
         invalidate();
+        editor = null;
         const nextTab = key === "actions" ? "actions" : "general";
         if (nextTab !== tab) {
             commands.switchPage({ tab: nextTab, section: key === "actions" ? "" : key, query, actionOffset });
@@ -506,7 +509,10 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     }
 
     function editCustomAction(item = {}) {
-        const draft = { ...item };
+        invalidate();
+        const draft = item.type ? { ...item } : { type: "shortcut", output: "copy" };
+        if (item.type === "shortcut") draft.shortcutName = controller.getScannedShortcutName(item.shortcutId) || item.shortcutName;
+        let named = !!item.id;
         const { settings, transformNames, transformOutputs, shortcutOutputs } = controller.getPreferencesSnapshot();
         const example = "香港 Travel ↔ %E9%A6%99%E6%B8%AF%20Travel";
         const hints = {
@@ -520,6 +526,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             replace: t("Replace only a verified selection; otherwise preview.", "只替換可確認的原選字，否則改為預覽。"),
         };
         const errors = {
+            shortcut: t("Choose a macOS shortcut first.", "請先選擇 macOS 捷徑。"),
+            operation: t("Choose a text transform first.", "請先選擇文字轉換。"),
+            save: t("Could not save settings. Your draft is still here. Try again.", "無法儲存設定。編輯內容已保留，請重試。"),
             name: t("Use 1–40 characters, not just a dash or control characters.", "請輸入 1–40 個字，不可只用 - 或包含控制字元。"),
             duplicate: t("This name is already in use.", "名稱已被使用。"),
             template: t("Use a valid HTTPS URL without credentials or fragments.", "請輸入有效的 HTTPS 網址，不含帳密或片段。"),
@@ -534,75 +543,111 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 if (!item.id || settings.customActions.includes(item)) callback(...args);
             };
         }
-        function pick(field, title, labels, next) {
-            const choices = Object.entries(labels).map(([value, label]) => ({
-                value, text: (draft[field] === value ? "✓ " : "") + t(...label), subText: hints[value] || "",
+        function changed() {
+            invalidate();
+            if (!named) {
+                if (draft.type === "search") draft.name = controller.validateSearchTemplate(draft.urlTemplate).host;
+                else if (draft.type === "shortcut") draft.name = draft.shortcutName;
+                else draft.name = draft.operation && t(...transformNames[draft.operation]);
+            }
+            refresh("");
+        }
+        function pick() {
+            if (draft.type === "shortcut") return chooseShortcut(selected => {
+                draft.shortcutName = selected.name;
+                draft.shortcutId = selected.id;
+                changed();
+            });
+            const choices = Object.entries(transformNames).map(([value, label]) => ({
+                value, text: (draft.operation === value ? "✓ " : "") + t(...label), subText: hints[value] || "",
             }));
             const chooser = hs.chooser.create().setChoices(choices);
             chooser.searchSubText = true;
-            chooser.placeholder = title;
+            chooser.placeholder = t("Text Transform", "文字轉換");
             chooser.onSelect = guard(choice => {
                 if (!choice || !choices.some(option => option.value === choice.value)) return;
-                draft[field] = choice.value;
-                next();
+                draft.operation = choice.value;
+                changed();
             });
             chooser.show();
         }
         function save() {
+            invalidate();
+            if (settings !== controller.getPreferencesSnapshot().settings || (item.id && !settings.customActions.includes(item))) {
+                return cancel(t("Actions changed. Select again.", "動作已變更，請重新選取。"));
+            }
+            if (draft.type === "shortcut" && !draft.shortcutId) return setStatus(errors.shortcut);
+            if (draft.type === "transform" && !draft.operation) return setStatus(errors.operation);
+            if (draft.type === "search") {
+                const check = controller.validateSearchTemplate(draft.urlTemplate);
+                if (!check.ok) return setStatus(errors[check.error]);
+            }
             const result = controller.saveCustomAction(draft);
             if (result.ok) {
+                editor = null;
                 if (!item.id) pageIndex = Math.floor((categoryItems(settings).length - 1) / (lines - listHeader(settings).length));
                 refresh("");
-            } else if (result.error === "save") {
-                const message = t("Could not save settings.", "無法儲存設定。");
-                setStatus(message);
-                const retry = t("Your draft is still here. Retry after fixing the problem.", "編輯內容已保留，請排除問題後重試。");
-                hs.ui.dialog(`${message}\n${retry}`).buttons([t("Retry", "重試"), t("Cancel", "取消")])
+            } else if (draft.type === "app" && result.error === "save") {
+                setStatus(t("Could not save settings.", "無法儲存設定。"));
+                hs.ui.dialog(errors.save).buttons([t("Retry", "重試"), t("Cancel", "取消")])
                     .onButton(guard(index => { if (index === 0) save(); })).show();
-            } else if (errors[result.error]) {
-                prompt(["name", "duplicate"].includes(result.error) ? "name" : "urlTemplate", result.error);
-            }
+            } else if (draft.type === "app") prompt("name", result.error);
+            else setStatus(errors[result.error] || errors.save);
         }
-        function confirmOutput() {
-            const target = draft.type === "shortcut" ? `${draft.shortcutName} (${draft.shortcutId})` : t(...transformNames[draft.operation]);
-            const summary = `${draft.name}\n${target} → ${t(...shortcutOutputs[draft.output])}`;
-            hs.ui.dialog(summary).buttons([t("Save", "儲存"), t("Cancel", "取消")])
-                .onButton(guard(index => { if (index === 0) save(); })).show();
+        function cancel(message = "") {
+            invalidate();
+            editor = null;
+            refresh(message);
         }
         function prompt(field, error) {
-            const next = field === "name" && !error && draft.type !== "app";
             const nameTitle = draft.type === "search" ? t("Search name", "搜尋名稱") : t("Action name", "動作名稱");
             const title = field === "name" ? nameTitle
                 : t("HTTPS URL: use {text} for the selection. Trust the site; do not include secrets.",
                     "HTTPS 網址：用 {text} 代表選字。只用信任的網站，不要填入密鑰。");
             hs.ui.textPrompt(error ? `${errors[error]}\n${title}` : title)
                 .defaultText(draft[field] || "")
-                .buttons([next ? t("Next", "下一步") : t("Save", "儲存"), t("Cancel", "取消")])
+                .buttons([draft.type === "app" ? t("Save", "儲存") : t("Done", "完成"), t("Cancel", "取消")])
                 .onButton(guard((index, text) => {
                     if (index !== 0) return;
                     draft[field] = text;
-                    if (draft.type === "shortcut") {
-                        if (error) return confirmOutput();
-                        return chooseShortcut(selected => {
-                            draft.shortcutName = selected.name;
-                            draft.shortcutId = selected.id;
-                            draft.output = draft.output || "copy";
-                            pick("output", t("Output", "輸出方式"), shortcutOutputs, confirmOutput);
-                        });
-                    }
-                    if (draft.type === "transform") {
-                        if (error) return confirmOutput();
-                        return pick("operation", t("Text Transform", "文字轉換"), transformNames, () =>
-                            pick("output", t("Output", "輸出方式"), transformOutputs, confirmOutput));
-                    }
-                    if (next) return prompt("urlTemplate");
-                    save();
+                    if (draft.type === "app") return save();
+                    if (field === "name") named = true;
+                    changed();
                 })).show();
         }
-        if (item.type) return prompt("name");
-        pick("type", t("Action type", "動作類型"), {
-            shortcut: ["macOS Shortcut", "macOS 捷徑"], transform: ["Text Transform", "文字轉換"],
-        }, () => prompt("name"));
+        if (item.type === "app") return prompt("name");
+        function rows() {
+            const name = rowItem(`${t("Name", "名稱")} · ${draft.name || "—"}`, t("Rename…", "改名…"), () => prompt("name"));
+            if (draft.type === "search") return [
+                { heading: item.id ? t("Edit Search", "編輯搜尋") : t("Add Search", "新增搜尋") },
+                rowItem(`HTTPS · ${draft.urlTemplate || "{text}"}`, t("Template…", "範本…"), () => prompt("urlTemplate")), name,
+            ];
+            const shortcut = draft.type === "shortcut";
+            const target = shortcut ? [draft.shortcutName, draft.shortcutId].filter(Boolean).join(" · ")
+                : draft.operation && t(...transformNames[draft.operation]);
+            const type = shortcut ? t("macOS Shortcut", "macOS 捷徑") : t("Text Transform", "文字轉換");
+            const result = [item.id ? { heading: t("Edit Action", "編輯動作") } : {
+                label: t("Add Action", "新增動作"), groupHeader: true,
+                options: [["shortcut", t("Shortcut", "捷徑")], ["transform", t("Transform", "文字轉換")]].map(([value, title]) => ({
+                    title, selected: value === draft.type, select() {
+                        draft.type = value;
+                        if (value === "transform" && !transformOutputs[draft.output]) draft.output = "copy";
+                        changed();
+                    },
+                })),
+            }, rowItem(`${type} · ${target || "—"}`, t("Choose…", "選擇…"), pick), name];
+            const outputs = Object.entries(shortcut ? shortcutOutputs : transformOutputs).map(([value, label]) => ({
+                title: t(...label), selected: draft.output === value,
+                select() { draft.output = value; changed(); },
+            }));
+            // The native row supports at most three segments. Keep the four shortcut choices in pairs.
+            const split = shortcut ? 2 : 3;
+            result.push({ label: t("Output", "輸出方式"), options: outputs.slice(0, split), help: hints[draft.output] });
+            if (shortcut) result.push({ label: t("Output", "輸出方式"), options: outputs.slice(split), help: hints[draft.output] });
+            return result;
+        }
+        editor = { rows, save, cancel };
+        refresh("");
     }
 
     function confirmDelete(items) {
@@ -1454,6 +1499,12 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         modes([], []);
         modeHelp("");
         toolbar("", null);
+        if (editor) {
+            renderRows(editor.rows());
+            previous(t("Cancel", "取消"), editor.cancel);
+            next(t("Save", "儲存"), editor.save, accent);
+            return;
+        }
         const source = settingsRows(settings);
         const pinned = listHeader(settings);
         const capacity = lines - pinned.length;
