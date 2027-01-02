@@ -147,6 +147,7 @@ For each `layout.key`, create at most two native control trees on demand: one fo
 | --- | --- |
 | Switch destinations | Start settings on the first page. Clear the previous destination's selection, import preview, and messages. |
 | Return to Actions & Order | Restore the search query and scroll position. |
+| Import a full settings backup or reset to defaults | Clear the remembered action search and scroll position only after saving succeeds. Cancellation or failure preserves them. |
 | Change font size or density | Keep the current destination and page, adjusting the page only if it is no longer valid. |
 | Reopen preferences | Start at the top of Actions & Order with an empty search. |
 | A stale dialog returns after navigation or closing | Ignore it. It must not write settings, navigate back, or reopen the window. |

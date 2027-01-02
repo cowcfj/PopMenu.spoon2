@@ -1,3 +1,7 @@
+function darkAppearance() {
+    return typeof hs !== "undefined" && hs.hostinfo?.interfaceStyle?.() === "dark";
+}
+
 // Both native pages share one layout. Only the action viewport scrolls; General pages its lists.
 function preferencesLayout(screen, actionCount, settings = {}, position) {
     // AppKit can abort the host on NaN. HSRect fields need not be own properties.
@@ -6,7 +10,8 @@ function preferencesLayout(screen, actionCount, settings = {}, position) {
     }
     const size = settings.uiFontSize || 14;
     const density = settings.uiDensity || "auto";
-    const sidebar = 48 + Math.max(12, size - 1) * (settings.language === "zh-Hant" ? 8 : 12);
+    // Reserve the wider localization so a language change never moves the controls.
+    const sidebar = 48 + Math.max(12, size - 1) * 12;
     const w = Math.min(screen.w - 16, sidebar + 746 + (size - 14) * 28);
     const sidebarWidth = Math.min(sidebar, Math.max(150, w - 650));
     const contentWidth = Math.max(1, w - sidebarWidth - 1);
@@ -17,9 +22,16 @@ function preferencesLayout(screen, actionCount, settings = {}, position) {
     const compact = Math.max(28, size + 12);
     // Reserve the section heading and break without resizing when a pin changes.
     const desired = Math.max(8, (density === "auto" ? Math.min(10, actionCount) : actionCount) + 2);
-    const pitch = stacked ? (density === "compact" ? 56 : 64)
-        : density === "standard" ? 38 : density === "compact" ? compact
+    let pitch;
+    if (stacked) {
+        // Fit as many complete rows as Compact, then spend spare height on spacing.
+        const capacity = Math.max(5, Math.min(desired, Math.floor(available / 56)));
+        pitch = density === "standard" ? 64 : density === "compact" ? 56
+            : Math.max(56, Math.min(64, Math.floor(available / capacity)));
+    } else {
+        pitch = density === "standard" ? 38 : density === "compact" ? compact
             : Math.max(34, Math.min(38, Math.floor(available / desired)));
+    }
     const lines = Math.max(5, Math.min(desired, density === "compact" ? 17 : 16, Math.floor(available / pitch)));
     const gap = Math.min(8, pitch - 24);
     const rowHeight = pitch - gap;
@@ -28,9 +40,10 @@ function preferencesLayout(screen, actionCount, settings = {}, position) {
         Number.isFinite(old) ? old : Math.round(start + (total - extent) / 2)));
     const x = origin(screen.x, screen.w, w, position?.x);
     const y = origin(screen.y, screen.h, h, position?.y);
+    const dark = darkAppearance();
     return {
-        frame: { x, y, w, h }, columns: 1, sidebarWidth, contentWidth, stacked,
-        lines, gap, rowHeight, key: [w, h, sidebarWidth, contentWidth, lines, gap, rowHeight, size, density].join(":"),
+        frame: { x, y, w, h }, columns: 1, sidebarWidth, contentWidth, stacked, dark,
+        lines, gap, rowHeight, key: [w, h, sidebarWidth, contentWidth, lines, gap, rowHeight, size, density, dark].join(":"),
     };
 }
 
@@ -81,7 +94,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
     let notice = "";
 
     const rows = [];
-    const dark = hs.hostinfo?.interfaceStyle?.() === "dark";
+    const { dark } = layout;
     const accent = dark ? "#126BCD" : "#0863CC";
     const neutral = dark ? "#404650" : "#E4EAF2";
     const ink = dark ? "#F1F4FA" : "#20324A";
@@ -226,7 +239,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         if (section === "customActions") {
             if (sharing?.plan) return sharing.preview.rows.map(importRow);
             const items = sharing?.selected && !sharing.scoped ? settings.customActions.filter(item => item.type !== "shortcut") : categoryItems(settings);
-            if (!items.length) return [{ label: category === "searches" ? t("No searches yet", "尚未新增自訂搜尋") : t("No custom actions yet", "尚未新增自訂動作") }];
+            if (!items.length) return [{ description: category === "searches" ? t("No searches yet", "尚未新增自訂搜尋") : t("No custom actions yet", "尚未新增自訂動作") }];
             return items.map(item => {
                 const kind = item.type === "search" ? "" : item.type === "app" ? "App · "
                     : item.type === "shortcut" ? t("macOS Shortcut · ", "macOS 捷徑 · ") : t("Text Transform · ", "文字轉換 · ");
@@ -248,7 +261,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         }
         if (section === "exclusions") {
             const ids = settings.autoBadgeExcludedApps || [];
-            if (!ids.length) return [{ label: t("No apps excluded yet", "尚未排除任何 App") }];
+            if (!ids.length) return [{ description: t("No apps excluded yet", "尚未排除任何 App") }];
             return ids.map(bundleID => rowItem(bundleID, t("Remove", "移除"), () => {
                 set("autoBadgeExcludedApps", ids.filter(id => id !== bundleID));
             }));
@@ -374,8 +387,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         invalidate();
         editor = null;
         const nextTab = key === "actions" ? "actions" : "general";
-        if (nextTab !== tab) {
-            commands.switchPage({ tab: nextTab, section: key === "actions" ? "" : key, query, actionOffset });
+        const appearanceChanged = shown && dark !== darkAppearance();
+        if (nextTab !== tab || appearanceChanged) {
+            commands.switchPage({ tab: nextTab, section: key === "actions" ? "" : key, query, actionOffset }, appearanceChanged);
             return;
         }
         section = key === "actions" ? "" : key;
@@ -792,7 +806,11 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             .buttons([t("Reset", "重設"), t("Cancel", "取消")])
             .onButton((index) => {
                 if (request !== generation || index !== 0) return;
-                controller.resetPreferences();
+                if (!controller.resetPreferences()) {
+                    notice = t("Could not save settings.", "無法儲存設定。");
+                    clearHelp();
+                    return;
+                }
                 resetNavigation();
                 openSidebar(sidebarKey());
             }).show();
@@ -963,7 +981,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             const subtitle = () => window.text(description).font(controlFont).foregroundColor(surfaces.muted);
             window.vstack(() => {
                 window.hstack(() => {
-                    window.text(title).font(HSFont.system(size, "semibold"));
+                    window.text(title).font(HSFont.system(size, "semibold")).foregroundColor(ink);
                     if (!stacked) subtitle();
                     window.spacer();
                     window.text(count).font(controlFont).foregroundColor(surfaces.muted);
@@ -1044,9 +1062,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const actionWidth = Math.max(1, width - 22 - 26 - (icon ? 18 : 0) - 4 * spacing);
         window.hstack(() => {
             window.text(grip).font(HSFont.system(20)).opacity(0.72).frame({ w: 22, h: height });
-            window.text(number).font(controlFont).opacity(0.72).frame({ w: 26 });
+            window.text(number).font(controlFont).foregroundColor(surfaces.muted).frame({ w: 26 });
             if (icon) window.image(icon).resizable().aspectRatio("fit").frame({ w: 18, h: 18 });
-            window.text(actionName).font(labelFont).frame({ w: actionWidth, h: height }).onHover(over => {
+            window.text(actionName).font(labelFont).foregroundColor(ink).frame({ w: actionWidth, h: height }).onHover(over => {
                 if (!fullName || drag) return;
                 if (over) hovered = fullName;
                 else if (hovered === fullName) hovered = "";
@@ -1100,7 +1118,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const detail = hs.ui.string("");
         let help, arrows, options, triple, quad, threeWay, fourWay, hasArrows;
         window.hstack(() => {
-            window.text(name).font(labelFont).frame({ w: width, h: height });
+            window.text(name).font(labelFont).foregroundColor(ink).frame({ w: width, h: height });
             help = helpButton(height);
         }).spacing(0).frame({ w: labelWidth, h: height });
         window.zstack(() => {
@@ -1108,7 +1126,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 window.rectangle().fill("clear").frame({ w: 2 * cellWidth + arrowGap, h: height });
                 arrows = segmentedControl(arrowWidth, height, arrowFont, true);
             }).spacing(0).frame(bounds);
-            window.text(detail).font(controlFont).frame({ w: cellWidth, h: height });
+            window.text(detail).font(controlFont).foregroundColor(ink).frame({ w: cellWidth, h: height });
             window.hstack(() => {
                 window.rectangle().fill("clear").frame({ w: cellWidth, h: height });
                 options = segmentedControl(cellWidth, height, controlFont, true);
@@ -1505,8 +1523,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             }
             actionOffset = clampOffset(actionOffset);
             const count = actionItems.filter(item => item.enabled).length;
-            actionSummary = !actionItems.length ? t("No matching actions", "沒有符合的動作")
-                : query ? t(`${actionItems.length} matches`, `找到 ${actionItems.length} 項`)
+            actionSummary = query ? t(`${actionItems.length} matches`, `找到 ${actionItems.length} 項`)
                 : t(`${count} enabled`, `已啟用 ${count} 項`);
             paintActions();
             // The marker column and row pitch are constant across edits and reorders.
@@ -1590,7 +1607,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                     modes = segmentedControl(Math.max(78, size * 4 + 24), 28);
                 };
                 window.hstack(() => {
-                    window.text(heading).font(HSFont.system(size, "semibold"));
+                    window.text(heading).font(HSFont.system(size, "semibold")).foregroundColor(ink);
                     window.spacer();
                     if (!stacked) menuControls();
                     toolbar = button(null, 30);
@@ -1611,10 +1628,10 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                     }).spacing(0).frame({ w: 4 });
                 }).spacing(8).frame({ w: "fill" });
                 divider();
-                window.text(hint).font(controlFont).frame({ w: layout.contentWidth - 28, h: 42 });
+                window.text(hint).font(controlFont).foregroundColor(ink).frame({ w: layout.contentWidth - 28, h: 42 });
                 window.hstack(() => {
-                    window.text(status).font(controlFont).frame({ w: "fill" });
-                    const scrollWidth = chinese ? 2 * size + 28 : stacked ? 2.5 * size + 26 : 6 * size + 30;
+                    window.text(status).font(controlFont).foregroundColor(surfaces.muted).frame({ w: "fill" });
+                    const scrollWidth = stacked ? 2.5 * size + 26 : 6 * size + 30;
                     previous = button(tab === "actions" ? scrollWidth : null);
                     next = button(tab === "actions" ? scrollWidth : null);
                     enableAll = button();

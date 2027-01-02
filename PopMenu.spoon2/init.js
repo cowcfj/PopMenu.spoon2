@@ -2376,7 +2376,6 @@ function readActionPackFile(filePath) {
 }
 
 async function actionPackFile(ids, isCurrent) {
-    const win = state.prefsWindow;
     const title = ids ? t("Export Actions", "匯出動作") : t("Import Actions", "匯入動作");
     const choose = ids ? `choose file name with prompt "${title}" default name "actions.popmenu.json"`
         : `choose file with prompt "${title}"`;
@@ -2398,7 +2397,7 @@ async function actionPackFile(ids, isCurrent) {
         try { raw = serializeActionPack(actions); }
         catch (_) { return { ok: false, error: t("Check action fields, 100-action and 1 MiB limits.", "請確認動作欄位及 100 筆、1 MiB 上限。") }; }
     }
-    setPrefsWindowLevel("normal");
+    const finishDialog = beginPrefsFileDialog(isCurrent);
     try {
         const result = await runAppleScriptSubprocess(script);
         if (!result.success) return failed;
@@ -2417,10 +2416,20 @@ async function actionPackFile(ids, isCurrent) {
         const at = parsed.index === undefined ? "" : ` · actions[${parsed.index}]`;
         return { ok: false, error: t("Invalid action pack. Use Backup & Updates for settings.", "動作包格式錯誤。設定備份請到「備份與更新」匯入。") + at };
     } catch (_) { return failed; }
-    finally {
-        if (win === state.prefsWindow) setPrefsWindowLevel("floating");
-        if (win === state.prefsWindow && isCurrent()) reactivateHammerspoon();
-    }
+    finally { finishDialog(); }
+}
+
+// Navigation can invalidate a result without replacing the window or opening a new picker.
+let prefsDialogId = 0;
+function beginPrefsFileDialog(isCurrent) {
+    const id = ++prefsDialogId;
+    const win = state.prefsWindow;
+    setPrefsWindowLevel("normal");
+    return () => {
+        if (id !== prefsDialogId || win !== state.prefsWindow) return;
+        setPrefsWindowLevel("floating");
+        if (isCurrent()) reactivateHammerspoon();
+    };
 }
 
 function setPrefsWindowLevel(level) {
@@ -2467,7 +2476,6 @@ function runAppleScriptSubprocess(script) {
 }
 
 function exportSettingsToFile(isCurrent) {
-    const window = state.prefsWindow;
     const promptText = t("Export PopMenu Preferences", "匯出 PopMenu 偏好設定");
     const script = `
         activate
@@ -2478,7 +2486,7 @@ function exportSettingsToFile(isCurrent) {
             return ""
         end try
     `;
-    setPrefsWindowLevel("normal");
+    const finishDialog = beginPrefsFileDialog(isCurrent);
     return runAppleScriptSubprocess(script)
         .then((res) => {
             if (!res || !res.success) {
@@ -2504,14 +2512,10 @@ function exportSettingsToFile(isCurrent) {
             });
         })
         .catch((err) => ({ ok: false, error: t("Export failed: ", "匯出失敗：") + err, settings: state.settings }))
-        .finally(() => {
-            if (window === state.prefsWindow) setPrefsWindowLevel("floating");
-            if (isCurrent()) reactivateHammerspoon();
-        });
+        .finally(finishDialog);
 }
 
 function importSettingsFromFile(isCurrent) {
-    const window = state.prefsWindow;
     const promptText = t("Select a PopMenu settings file (JSON) to import", "選擇要匯入的 PopMenu 設定檔（JSON）");
     const script = `
         activate
@@ -2522,7 +2526,7 @@ function importSettingsFromFile(isCurrent) {
             return ""
         end try
     `;
-    setPrefsWindowLevel("normal");
+    const finishDialog = beginPrefsFileDialog(isCurrent);
     return runAppleScriptSubprocess(script)
         .then((res) => {
             if (!res || !res.success) {
@@ -2601,10 +2605,7 @@ function importSettingsFromFile(isCurrent) {
             });
         })
         .catch((err) => ({ ok: false, error: t("Import failed: ", "匯入失敗：") + err, settings: state.settings }))
-        .finally(() => {
-            if (window === state.prefsWindow) setPrefsWindowLevel("floating");
-            if (isCurrent()) reactivateHammerspoon();
-        });
+        .finally(finishDialog);
 }
 
 function updatePrefsWindowTitle() {
@@ -2789,9 +2790,12 @@ function createPreferencesController(deps) {
     }
 
     function resetPreferences() {
+        const defaults = makeDefaults();
+        try {
+            if (!deps.persistSettings(defaults)) return null;
+        } catch (_) { return null; }
         deps.invalidateShortcutOutput?.();
-        currentState.settings = makeDefaults();
-        save();
+        currentState.settings = defaults;
         deps.rebuildBadgeAppearance(false);
         deps.refreshStatusBar();
         deps.updateWindowTitle();
@@ -2942,9 +2946,12 @@ function buildPreferencesWindow(layout, navigation) {
             exportSettings: exportSettingsToFile,
             importSettings: importSettingsFromFile,
             checkUpdateNow: checkForUpdates,
-            switchPage: page => {
+            switchPage: (page, appearanceChanged) => {
                 if (state.prefsWindow !== win) return;
-                const next = { ...layout, frame: win.getFrame() };
+                const frame = win.getFrame();
+                const next = appearanceChanged
+                    ? preferencesLayout(preferencesScreen(frame), state.settings.actionOrder.length, state.settings, frame)
+                    : { ...layout, frame };
                 showPreferencesPage(next, { ...page, entering: true });
             },
             relayout: (page) => {
@@ -2983,6 +2990,8 @@ function showPreferencesPage(layout, page) {
         const frame = target.win.getFrame();
         if (["x", "y", "w", "h"].some(key => frame[key] !== layout.frame[key])) target.win.setFrame(layout.frame);
         target.view.activate(page);
+        // Activation can trigger a nested relayout and retire both cached windows.
+        if (state.prefsView !== target.view) return;
     }
     updatePrefsWindowTitle();
     target.win.show();
