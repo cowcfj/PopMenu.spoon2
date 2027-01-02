@@ -5,8 +5,10 @@
 仿 PopClip 的 **Hammerspoon 2** 劃詞浮動選單插件（`.spoon2`）：選取文字後在游標旁出現高辨識度的迷你浮動按鈕，滑鼠移上去（或點擊）立即展開 macOS 原生下拉選單，並內建圖形化偏好設定視窗。
 
 <p align="center">
-  <img src="assets/preferences.png" alt="PopMenu 偏好設定：包含六個設定入口和動作與排序頁面" width="760" />
+  <img src="assets/popmenu-demo.gif" alt="PopMenu 操作動畫：選取文字、懸停浮動按鈕，再將選字轉為大寫" width="760" />
 </p>
+
+*使用精簡選單的模擬操作示範。*
 
 ## 主要功能
 
@@ -17,6 +19,10 @@
 - **情境智慧動作**：選到網址自動顯示「開啟連結」、選到 Email 自動顯示「寄送郵件」、選到本機路徑自動顯示「在 Finder 中顯示」。
 - **[動作包](examples/README.md)**：按需匯入搜尋、文字轉換或 App 動作，不依賴 macOS 捷徑。
 - **[macOS 捷徑](examples/README.md#加入-macos-捷徑)**：掃描可接收輸入的系統捷徑，逐項設定輸出、排序、開關和釘選。
+
+<p align="center">
+  <img src="assets/preferences.png" alt="PopMenu 偏好設定：包含六個設定入口和動作與排序頁面" width="760" />
+</p>
 
 ## 自訂搜尋與動作釘選
 

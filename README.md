@@ -5,8 +5,10 @@ English | [繁體中文](README.zh-Hant.md)
 A PopClip-style text selection floating menu plugin (`.spoon2`) for **Hammerspoon 2**: selecting text reveals a high-contrast mini floating badge next to your cursor; hover over (or click) it to expand a native macOS dropdown menu, complete with a visual Preferences window.
 
 <p align="center">
-  <img src="assets/preferences-en.png" alt="PopMenu Preferences — six-section sidebar and Actions &amp; Order" width="760" />
+  <img src="assets/popmenu-demo.gif" alt="PopMenu animated demo: select text, hover over the floating badge, and convert it to uppercase" width="760" />
 </p>
+
+*Simulated demo using the compact menu.*
 
 ## Key Features
 
@@ -17,6 +19,10 @@ A PopClip-style text selection floating menu plugin (`.spoon2`) for **Hammerspoo
 - **Context-Aware Smart Actions**: Automatically shows **Open Link** for URLs, **Send Email** for email addresses, and **Reveal in Finder** for local paths.
 - **[Action Packs](examples/README.md#english)**: Import searches, text transforms and app actions without installing macOS shortcuts.
 - **[macOS Shortcuts](examples/README.md#install-a-macos-shortcut)**: Add input shortcuts as individual actions with their own output, order, toggle and pin.
+
+<p align="center">
+  <img src="assets/preferences-en.png" alt="PopMenu Preferences — six-section sidebar and Actions &amp; Order" width="760" />
+</p>
 
 ## Custom Searches and Pinned Actions
 
