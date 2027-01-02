@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.0](https://github.com/cowcfj/PopMenu.spoon2/compare/v1.3.0...v1.4.0) (2027-01-02)
+
+
+### Features
+
+* add a native single-page editor for custom actions ([#23](https://github.com/cowcfj/PopMenu.spoon2/issues/23)) ([49df7be](https://github.com/cowcfj/PopMenu.spoon2/commit/49df7befb14d884d6e87abd396aa6ae059a2c64a))
+
+
+### Bug Fixes
+
+* align native preferences with design guidelines ([#28](https://github.com/cowcfj/PopMenu.spoon2/issues/28)) ([e4d6ef3](https://github.com/cowcfj/PopMenu.spoon2/commit/e4d6ef37adcd3248c9e24aa58f344bbe83b958bc))
+* keep shortcut output choices in one row ([#25](https://github.com/cowcfj/PopMenu.spoon2/issues/25)) ([ddaf277](https://github.com/cowcfj/PopMenu.spoon2/commit/ddaf277586b757caa721975186d7850789cdb179))
+
 ## [1.3.0](https://github.com/cowcfj/PopMenu.spoon2/compare/v1.2.0...v1.3.0) (2026-12-31)
 
 
