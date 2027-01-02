@@ -197,7 +197,7 @@ hs.spoons.load("PopMenu").start();
 ```js
 hs.spoons.use("PopMenu", {
     source: "cowcfj/PopMenu.spoon2",
-    ref: "v1.2.0",
+    ref: "v1.4.0",
     start: true,
 });
 ```
@@ -224,7 +224,7 @@ hs.spoons.updateAll();
 ```js
 hs.spoons.install("PopMenu", {
     source: "cowcfj/PopMenu.spoon2",
-    ref: "v1.3.0",
+    ref: "v1.4.0",
     force: true,
 });
 ```
