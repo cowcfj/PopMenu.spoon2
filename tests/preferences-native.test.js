@@ -1365,17 +1365,22 @@ test("preferences: icon choices share continuous pointer targets", t => {
         ui.click(section);
         for (const label of targets) {
             const button = ui.buttons(label)[0];
-            const group = button.parent.parent;
-            const column = group.parent.kind === "layer" ? group.parent : group.parent.parent;
-            const strip = ui.children(column).at(-1);
-            const cells = ui.children(strip);
             const buttons = ui.children(button.parent).filter(node => node.kind === "button");
             const buttonIndex = buttons.indexOf(button);
-            const segment = buttons.length === 2 ? buttonIndex + 1 : buttonIndex;
-            const hit = cells[segment < 2 ? segment : 2];
-            assert.ok(hit, `Missing pointer target for ${label}`);
-            const targetWidth = segment < 2 ? hit.size.w : cells.slice(2).reduce((sum, cell) => sum + cell.size.w, 0);
-            assert.equal(targetWidth, button.size.w, label);
+            const row = rowSlot(button);
+            const strip = ui.children(row).flatMap(function descendants(node) {
+                return [node, ...ui.children(node).flatMap(descendants)];
+            }).find(node => node.kind === "horizontal" && ui.children(node).some(cell => cell.kind === "rectangle" && cell.press));
+            assert.ok(strip, `Missing pointer target for ${label}`);
+            const cells = ui.children(strip);
+            const x = (buttons.length === 2 ? buttonIndex + 1 : buttonIndex) * button.size.w + button.size.w / 2;
+            let offset = 0;
+            const hit = cells.find(cell => {
+                const contains = x >= offset && x < offset + cell.size.w;
+                offset += cell.size.w;
+                return contains;
+            });
+            assert.ok(hit, `No hit region for ${label}`);
             hit.press();
             if (label === "English") assert.equal(ui.settings.language, "en");
             if (label === "標準") assert.equal(ui.settings.uiDensity, "standard");
@@ -3098,16 +3103,54 @@ test("preferences: shortcut output choices share one native row when adding and 
     for (const editing of [false, true]) {
         const customActions = editing ? [{ id: "custom:1", type: "shortcut", name: "Alias", shortcutId: "a", shortcutName: "Notes", output: "copy" }] : [];
         const ui = preferences(t, { customActions });
+        ui.click("Interface & Language");
         ui.click("Custom Actions & Search");
         ui.click(editing ? "Edit…" : "Add Action");
         const outputs = ["Copy", "Preview", "Replace", "Ignore"].map(label => ui.buttons(label)[0]);
         assert.ok(outputs.every(Boolean), "all four shortcut output choices are visible");
         assert.ok(outputs.every(button => button.parent === outputs[0].parent), "all output choices share one segmented control");
         assert.equal(ui.texts().filter(text => text === "Output").length, 1, "the output label appears once");
+        const row = rowSlot(outputs[0]);
+        const descendants = parent => [parent, ...ui.children(parent).flatMap(descendants)];
+        const strip = descendants(row).find(node => node.kind === "horizontal" && ui.children(node).length >= 4
+            && ui.children(node).every(cell => cell.kind === "rectangle" && cell.press));
+        assert.ok(strip, "mouse hit regions cover the output segments");
+        const cells = ui.children(strip);
+        assert.equal(cells.reduce((width, cell) => width + cell.size.w, 0), outputs.reduce((width, button) => width + button.size.w, 0));
         outputs[3].press();
         if (editing) {
             ui.click("Save");
             assert.equal(ui.settings.customActions[0].output, "ignore", "selecting Ignore saves the matching output mode");
         }
+    }
+});
+
+
+test("preferences: shortcut output hit regions route segment centers and edges", t => {
+    const modes = ["copy", "preview", "replace", "ignore"];
+    for (let i = 0; i < modes.length; i++) for (const fraction of [0.01, 0.5, 0.99]) {
+        const ui = preferences(t, { customActions: [{ id: "custom:1", type: "shortcut", name: "Alias", shortcutId: "a", shortcutName: "Notes", output: "copy" }] });
+        ui.click("Interface & Language");
+        ui.click("Custom Actions & Search");
+        ui.click("Edit…");
+        const button = ui.buttons(["Copy", "Preview", "Replace", "Ignore"][i])[0];
+        const row = rowSlot(button);
+        const descendants = parent => [parent, ...ui.children(parent).flatMap(descendants)];
+        const strip = descendants(row).find(node => node.kind === "horizontal" && ui.children(node).length > 4
+            && ui.children(node).every(cell => cell.kind === "rectangle" && cell.press));
+        assert.ok(strip, "segmented pointer layer exists");
+        const cells = ui.children(strip);
+        const width = button.size.w;
+        const x = (i + fraction) * width;
+        let offset = 0;
+        const hit = cells.find(cell => {
+            const contains = x >= offset && x < offset + cell.size.w;
+            offset += cell.size.w;
+            return contains;
+        });
+        assert.ok(hit, `missing hit region at ${fraction} in segment ${i}`);
+        hit.press();
+        ui.click("Save");
+        assert.equal(ui.settings.customActions[0].output, modes[i], `segment ${i} at ${fraction}`);
     }
 });

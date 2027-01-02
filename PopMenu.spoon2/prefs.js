@@ -1027,7 +1027,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         const labelWidth = rowWidth - 16 - (stacked ? 0 : bounds.w + spacing);
         let render;
         const content = () => {
-            render = tab === "actions" ? buildActionRow(labelWidth, bounds, spacing) : buildSettingRow(labelWidth, bounds, section === "customActions" && slotIndex === 3);
+            render = tab === "actions" ? buildActionRow(labelWidth, bounds, spacing) : buildSettingRow(labelWidth, bounds, slotIndex === 3);
         };
         if (stacked) window.vstack(content).spacing(0).frame({ w: "fill", h: rowHeight });
         else window.hstack(content).spacing(spacing).frame({ w: "fill", h: rowHeight });
@@ -1114,14 +1114,36 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 options = segmentedControl(cellWidth, height, controlFont, true);
             }).spacing(0).frame(bounds);
             triple = segmentedControl(cellWidth, height, controlFont, true, 3);
-            const select = i => fourWay ? quad.press[i]() : threeWay ? triple.press[i]() : options.press[i - 1]?.();
-            hitStrip(height, [
-                [cellWidth, () => select(0)], [cellWidth, () => select(1)],
-                [arrowGap, () => select(2)],
-                [arrowWidth, () => hasArrows ? arrows.press[0]() : select(2)],
-                [arrowWidth, () => hasArrows ? arrows.press[1]() : select(2)],
-            ]);
             if (supportsFourOptions) quad = segmentedControl(cellWidth * 3 / 4, height, controlFont, true, 4);
+            const select = i => fourWay ? quad.press[i]() : threeWay ? triple.press[i]() : options.press[i - 1]?.();
+            const hitCells = supportsFourOptions
+                ? [0, cellWidth * 3 / 4, cellWidth, cellWidth * 3 / 2, cellWidth * 2,
+                    cellWidth * 9 / 4, cellWidth * 2 + arrowGap,
+                    cellWidth * 2 + arrowGap + arrowWidth, cellWidth * 3]
+                    .sort((a, b) => a - b)
+                    .filter((point, i, points) => i === 0 || point - points[i - 1] > 0.01)
+                    .slice(1)
+                    .map((end, i, ends) => {
+                        const start = i ? ends[i - 1] : 0;
+                        const x = (start + end) / 2;
+                        return [end - start, () => {
+                            if (fourWay) quad.press[Math.min(3, Math.floor(x / (cellWidth * 3 / 4)))]();
+                            else if (threeWay) triple.press[Math.min(2, Math.floor(x / cellWidth))]();
+                            else if (x >= cellWidth && x < cellWidth * 2) options.press[0]?.();
+                            else if (x >= cellWidth * 2 && x < cellWidth * 2 + arrowGap) options.press[1]?.();
+                            else if (x >= cellWidth * 2 + arrowGap) {
+                                if (hasArrows) arrows.press[x < cellWidth * 2 + arrowGap + arrowWidth ? 0 : 1]();
+                                else options.press[1]?.();
+                            }
+                        }];
+                    })
+                : [
+                    [cellWidth, () => select(0)], [cellWidth, () => select(1)],
+                    [arrowGap, () => select(2)],
+                    [arrowWidth, () => hasArrows ? arrows.press[0]() : select(2)],
+                    [arrowWidth, () => hasArrows ? arrows.press[1]() : select(2)],
+                ];
+            hitStrip(height, hitCells);
         }).frame(bounds);
         return item => {
             const label = item?.label || "";
