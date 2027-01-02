@@ -640,10 +640,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 title: t(...label), selected: draft.output === value,
                 select() { draft.output = value; changed(); },
             }));
-            // The native row supports at most three segments. Keep the four shortcut choices in pairs.
-            const split = shortcut ? 2 : 3;
-            result.push({ label: t("Output", "輸出方式"), options: outputs.slice(0, split), help: hints[draft.output] });
-            if (shortcut) result.push({ label: t("Output", "輸出方式"), options: outputs.slice(split), help: hints[draft.output] });
+            result.push({ label: t("Output", "輸出方式"), options: outputs, help: hints[draft.output] });
             return result;
         }
         editor = { rows, save, cancel };
@@ -973,7 +970,7 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 }).spacing(8).frame({ w: "fill" });
                 if (stacked) window.hstack(() => { subtitle(); window.spacer(); }).frame({ w: "fill" });
             }).spacing(2).frame({ w: rowWidth - 24, h: rowHeight });
-            if (tab !== "actions" || index !== 0) render = buildRow();
+            if (tab !== "actions" || index !== 0) render = buildRow(index);
         }).frame({ w: "fill", h: band });
         rows.push((item, previous, next) => {
             const active = item && !item.divider;
@@ -1023,14 +1020,14 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
 
     // Share source icons, never the mutable images bound to physical row slots.
     const actionIcons = new Map();
-    function buildRow() {
+    function buildRow(slotIndex) {
         const height = Math.min(28, stacked ? rowHeight / 2 : rowHeight);
         const spacing = narrow || size === 12 ? 4 : 7;
         const bounds = { w: 3 * cellWidth, h: height };
         const labelWidth = rowWidth - 16 - (stacked ? 0 : bounds.w + spacing);
         let render;
         const content = () => {
-            render = tab === "actions" ? buildActionRow(labelWidth, bounds, spacing) : buildSettingRow(labelWidth, bounds);
+            render = tab === "actions" ? buildActionRow(labelWidth, bounds, spacing) : buildSettingRow(labelWidth, bounds, slotIndex === 3);
         };
         if (stacked) window.vstack(content).spacing(0).frame({ w: "fill", h: rowHeight });
         else window.hstack(content).spacing(spacing).frame({ w: "fill", h: rowHeight });
@@ -1096,12 +1093,12 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
         };
     }
 
-    function buildSettingRow(labelWidth, bounds) {
+    function buildSettingRow(labelWidth, bounds, supportsFourOptions) {
         const height = bounds.h;
         const width = labelWidth - helpWidth;
         const name = hs.ui.string("");
         const detail = hs.ui.string("");
-        let help, arrows, options, triple, threeWay, hasArrows;
+        let help, arrows, options, triple, quad, threeWay, fourWay, hasArrows;
         window.hstack(() => {
             window.text(name).font(labelFont).frame({ w: width, h: height });
             help = helpButton(height);
@@ -1117,13 +1114,36 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
                 options = segmentedControl(cellWidth, height, controlFont, true);
             }).spacing(0).frame(bounds);
             triple = segmentedControl(cellWidth, height, controlFont, true, 3);
-            const select = i => threeWay ? triple.press[i]() : options.press[i - 1]?.();
-            hitStrip(height, [
-                [cellWidth, () => select(0)], [cellWidth, () => select(1)],
-                [arrowGap, () => select(2)],
-                [arrowWidth, () => hasArrows ? arrows.press[0]() : select(2)],
-                [arrowWidth, () => hasArrows ? arrows.press[1]() : select(2)],
-            ]);
+            if (supportsFourOptions) quad = segmentedControl(cellWidth * 3 / 4, height, controlFont, true, 4);
+            const select = i => fourWay ? quad.press[i]() : threeWay ? triple.press[i]() : options.press[i - 1]?.();
+            const hitCells = supportsFourOptions
+                ? [0, cellWidth * 3 / 4, cellWidth, cellWidth * 3 / 2, cellWidth * 2,
+                    cellWidth * 9 / 4, cellWidth * 2 + arrowGap,
+                    cellWidth * 2 + arrowGap + arrowWidth, cellWidth * 3]
+                    .sort((a, b) => a - b)
+                    .filter((point, i, points) => i === 0 || point - points[i - 1] > 0.01)
+                    .slice(1)
+                    .map((end, i, ends) => {
+                        const start = i ? ends[i - 1] : 0;
+                        const x = (start + end) / 2;
+                        return [end - start, () => {
+                            if (fourWay) quad.press[Math.min(3, Math.floor(x / (cellWidth * 3 / 4)))]();
+                            else if (threeWay) triple.press[Math.min(2, Math.floor(x / cellWidth))]();
+                            else if (x >= cellWidth && x < cellWidth * 2) options.press[0]?.();
+                            else if (x >= cellWidth * 2 && x < cellWidth * 2 + arrowGap) options.press[1]?.();
+                            else if (x >= cellWidth * 2 + arrowGap) {
+                                if (hasArrows) arrows.press[x < cellWidth * 2 + arrowGap + arrowWidth ? 0 : 1]();
+                                else options.press[1]?.();
+                            }
+                        }];
+                    })
+                : [
+                    [cellWidth, () => select(0)], [cellWidth, () => select(1)],
+                    [arrowGap, () => select(2)],
+                    [arrowWidth, () => hasArrows ? arrows.press[0]() : select(2)],
+                    [arrowWidth, () => hasArrows ? arrows.press[1]() : select(2)],
+                ];
+            hitStrip(height, hitCells);
         }).frame(bounds);
         return item => {
             const label = item?.label || "";
@@ -1138,7 +1158,9 @@ function createPreferencesView(window, controller, commands = {}, layout, naviga
             };
             const list = item?.options;
             threeWay = list?.length === 3;
+            fourWay = list?.length === 4;
             triple(...(threeWay ? list.map(choice) : []));
+            quad?.(...(fourWay ? list.map(choice) : []));
             hasArrows = !!(item?.onBefore || item?.onAfter);
             if (list?.length === 2) options(...list.map(choice));
             else options([], !hasArrows && item?.onValue ? [item.value, item.onValue] : []);
