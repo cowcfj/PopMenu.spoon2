@@ -38,10 +38,11 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
         spacing(n) { current.gap = n; return this; }, padding(n) { current.padding = n; return this; },
         image(icon) { return add("image", icon); }, resizable() { return this; }, aspectRatio() { return this; },
         zstack(fn) { return stack("layer", fn); },
-        font(size) { current.font = size; return this; }, foregroundColor() { return this; }, opacity() { return this; },
+        font(size) { current.font = size; return this; }, foregroundColor(value) { current.foreground = value; return this; }, opacity() { return this; },
         getFrame() { return this.bounds || ui.frame; },
         setFrame(frame) { this.bounds = frame; if (ui.window === this) ui.frame = frame; },
         show() {
+            assert.ok(!this.disposed, "show() after destroy()");
             ui.window = this;
             ui.frame = this.bounds;
             elements = this.elements;
@@ -49,7 +50,7 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
         },
         hide() { ui.hidden++; this.didHide?.(); },
         onDestroy(fn) { this.didDestroy = fn; return this; },
-        destroy() { ui.destroyed++; this.didDestroy?.(); },
+        destroy() { this.disposed = true; ui.destroyed++; this.didDestroy?.(); },
     };
     globalThis.HSColor = { hex: signal };
     globalThis.HSFont = { system: (size) => size };
@@ -84,7 +85,7 @@ function preferences(t, settings = {}, screen = { x: 0, y: 25, w: 1280, h: 800 }
                 elements = [];
                 ui.created++;
                 ui.frame = frame;
-                window = { ...window, elements, bounds: { ...frame }, didShow: null, didHide: null, didDestroy: null };
+                window = { ...window, elements, bounds: { ...frame }, disposed: false, didShow: null, didHide: null, didDestroy: null };
                 ui.window = window;
                 return window;
             }, string: signal,
@@ -144,9 +145,9 @@ test("preferences: bound sidebar and window size for long action lists", () => {
     const screen = { x: 0, y: 0, w: 1920, h: 984 };
     const layout = (language, uiFontSize = 14) => preferencesLayout(screen, 35, { language, uiFontSize });
     const zh = layout("zh-Hant");
-    assert.ok(zh.sidebarWidth >= 150 && zh.sidebarWidth <= 160);
+    assert.equal(zh.sidebarWidth, 204);
     assert.ok(zh.frame.h >= 650 && zh.frame.h <= 730);
-    assert.ok(layout("en").sidebarWidth > zh.sidebarWidth);
+    assert.equal(layout("en").sidebarWidth, zh.sidebarWidth);
     assert.ok(layout("zh-Hant", 18).sidebarWidth > zh.sidebarWidth);
     assert.equal(zh.frame.w, zh.sidebarWidth + 1 + zh.contentWidth);
 });
@@ -221,6 +222,34 @@ test("preferences: sidebar opens sections directly and retires old page state", 
     assert.ok(numbers(ui).length >= 1);
 });
 
+test("language layout: stable geometry across the 600 pt breakpoint", t => {
+    for (const w of [568, 761, 766, 767, 1280]) for (const h of [568, 800]) {
+        for (const uiFontSize of [12, 14, 18]) {
+            const screen = { ...smallScreen, w, h };
+            const layout = language => preferencesLayout(screen, 19, { language, uiFontSize });
+            const en = layout("en");
+            assert.deepEqual(layout("zh-Hant"), en);
+            assert.equal(en.stacked, en.contentWidth < 600);
+        }
+    }
+    for (const language of ["en", "zh-Hant"]) {
+        const ui = preferences(t, { language, uiFontSize: 18 });
+        const zh = language === "zh-Hant";
+        const actions = ui.window;
+        assert.equal(ui.buttons(zh ? "往下" : "Scroll Down")[0].size.w, 138);
+        ui.click(zh ? "介面與語言" : "Interface & Language");
+        const settings = ui.window;
+        const button = ui.buttons("English")[0];
+        ui.click(zh ? "English" : "繁體中文");
+        assert.equal(ui.window, settings);
+        assert.equal(ui.buttons("English")[0], button);
+        ui.click(zh ? "繁體中文" : "English");
+        ui.click(zh ? "動作與排序" : "Actions & Order");
+        assert.equal(ui.window, actions);
+        assert.equal(ui.created, 2);
+    }
+});
+
 test("preferences: sidebar layout keeps content width at 568 and 800 pt", () => {
     for (const width of [568, 800]) {
         const layout = preferencesLayout({ x: 0, y: 25, w: width, h: 800 }, 19, { uiFontSize: 14 });
@@ -251,6 +280,55 @@ test("preferences: general pages render grouped surfaces with stable row backgro
     assert.ok(ui.texts().includes("Timing"));
     assert.equal(surfaceForText(ui, "Auto Floating Badge"), surfaceForText(ui, "Clipboard Fallback"));
     assert.notEqual(surfaceForText(ui, "Behavior"), surfaceForText(ui, "Auto Floating Badge"));
+});
+
+test("appearance cache: switching and reopening use the current palette", t => {
+    const screen = { ...smallScreen, interfaceStyle: "light" };
+    const ui = preferences(t, { customSearches: sites(30) }, screen);
+    ui.click("Search Actions…");
+    ui.submit(0, "example.org");
+    ui.click("Scroll Down");
+    screen.interfaceStyle = "dark";
+    ui.click("Interface & Language");
+    assert.equal(surfaceForText(ui, "Interface"), "#2C2C2E");
+    assert.equal(surface(ui, ui.buttons("English")[0]), "#126BCD");
+    assert.equal(ui.destroyed, 1);
+    ui.click("Actions & Order");
+    assert.equal(ui.buttons("Actions & Order")[0].fill.value, "#126BCD");
+    assert.ok(ui.texts().includes("Site 2") && !ui.texts().includes("Site 1"));
+    ui.click("Floating Badge");
+    assert.equal(ui.created, 3);
+    screen.interfaceStyle = "light";
+    ui.click("Interface & Language");
+    assert.equal(surfaceForText(ui, "Interface"), "#FFFFFF");
+    assert.equal(surface(ui, ui.buttons("English")[0]), "#0863CC");
+    assert.equal(ui.destroyed, 3);
+    ui.click("Actions & Order");
+    ui.window.hide();
+    screen.interfaceStyle = "dark";
+    ui.spoon.openPreferencesWindow();
+    assert.equal(ui.buttons("Actions & Order")[0].fill.value, "#126BCD");
+    assert.equal(ui.destroyed, 5);
+    assert.equal(ui.buttons("Search Actions…").length, 1);
+});
+
+test("text roles: ink and muted follow appearance", t => {
+    for (const [interfaceStyle, ink, muted] of [["light", "#20324A", "#667085"], ["dark", "#F1F4FA", "#A8A8B0"]]) {
+        const ui = preferences(t, {}, { ...smallScreen, interfaceStyle });
+        const color = label => ui.nodes("text").find(n => n.label.value === label)?.foreground;
+        assert.equal(color("Actions & Order"), ink);
+        assert.equal(color("Open Link"), ink);
+        assert.equal(color("1"), muted);
+        ui.click("Interface & Language");
+        for (const label of ["Interface", "Interface Language", "14 pt"]) assert.equal(color(label), ink, label);
+        assert.equal(color("Language, text size and density"), muted);
+        ui.click("Floating Badge");
+        assert.equal(ui.buttons("Amber")[0].foreground.value, "#20324A");
+        assert.equal(ui.buttons("✓ Blue")[0].foreground.value, "#FFFFFF");
+        assert.equal(ui.buttons("Noir")[0].foreground.value, "#FFFFFF");
+        ui.click("Excluded Apps");
+        assert.equal(color("No apps excluded yet"), muted);
+    }
 });
 
 test("preferences: surface roles stay consistent in light and dark mode", (t) => {
@@ -413,7 +491,7 @@ test("preferences: search keeps matching rows and does not move hidden actions",
     assert.equal(ui.buttons("↓").length, 10);
     ui.click("Search Actions…");
     ui.submit(0, "zz-not-found");
-    assert.ok(ui.texts().some((text) => /no matching actions/i.test(text)));
+    assert.ok(ui.texts().includes("0 matches"));
     assert.equal(ui.icons().length, 0);
     ui.click("Clear Search");
     assert.ok(ui.texts().includes("Cut"));
@@ -453,6 +531,27 @@ test("preferences chooser uses Hammerspoon 2 properties and omits already exclud
     assert.deepEqual(ui.chooser.choices.map(({ bundleID }) => bundleID), ["com.example.allowed"]);
     ui.chooser.onSelect(ui.chooser.choices[0]);
     assert.deepEqual(ui.settings.autoBadgeExcludedApps, ["com.example.excluded", "com.example.allowed"]);
+});
+
+test("empty exclusions: full message near the breakpoint and no stale action", t => {
+    for (const w of [766, 767, 800]) for (const language of ["en", "zh-Hant"]) {
+        const ui = preferences(t, { language, uiFontSize: 18, autoBadgeExcludedApps: ["com.example.one"] }, { ...smallScreen, w });
+        const zh = language === "zh-Hant";
+        ui.click(zh ? "排除 App" : "Excluded Apps");
+        const remove = ui.buttons(zh ? "移除" : "Remove")[0];
+        remove.press();
+        const empty = zh ? "尚未排除任何 App" : "No apps excluded yet";
+        assert.ok(ui.texts().includes(empty), `${w} pt: ${empty}`);
+        assert.ok(ui.texts().includes(zh ? "已排除的 App（0）" : "Excluded Apps (0)"));
+        assert.equal(ui.buttons(zh ? "選擇" : "Choose").length, 1);
+        const saved = ui.settings;
+        remove.press();
+        assert.equal(ui.settings, saved);
+        ui.click(zh ? "加入" : "Add");
+        ui.submit(0, "com.example.two");
+        assert.ok(!ui.texts().includes(empty));
+        assert.deepEqual(ui.settings.autoBadgeExcludedApps, ["com.example.two"]);
+    }
 });
 
 test("preferences: exclusions separate the two actions from a live count and empty state", (t) => {
@@ -528,20 +627,47 @@ test("preferences: reuses the native window, resets navigation, persists order a
     assert.ok(ui.texts().some(text => text.includes("未偵測到 OpenCC")));
     ui.click("介面與語言");
     assert.equal(ui.buttons("介面與語言").length, 1);
-    assert.equal(ui.created, 3, "the language change adjusts sidebar width once");
+    assert.equal(ui.created, 2, "language changes reuse the settings tree");
     const localized = ui.window;
     ui.window.hide();
     ui.spoon.openPreferencesWindow();
     assert.notEqual(ui.window, localized);
-    assert.equal(ui.created, 4);
-    assert.equal(ui.shown, 4);
-    assert.equal(ui.destroyed, 2);
+    assert.equal(ui.created, 2);
+    assert.equal(ui.shown, 3);
+    assert.equal(ui.destroyed, 0);
     assert.ok(ui.texts().indexOf("貼上") < ui.texts().indexOf("複製"));
     assertActionList(ui);
     ui.spoon.stop();
-    assert.equal(ui.destroyed, 4);
+    assert.equal(ui.destroyed, 2);
 });
 
+
+test("stacked auto: fits the interface groups when space permits", t => {
+    const screen = { ...smallScreen, w: 568, h: 800 };
+    const ui = preferences(t, { uiFontSize: 14 }, screen);
+    ui.click("Interface & Language");
+    assert.equal(ui.buttons("OpenCC").length, 1);
+    assert.equal(ui.buttons("Next").length, 0);
+    assert.ok(ui.frame.h <= screen.h);
+    for (const [uiDensity, pitch] of [["auto", 62], ["standard", 64], ["compact", 56]]) {
+        const layout = preferencesLayout(screen, 19, { uiDensity });
+        assert.equal(layout.rowHeight + layout.gap, pitch);
+        assert.ok(layout.rowHeight / 2 >= 24);
+    }
+});
+
+test("stacked auto: short screens retain exclusion controls after deleting the last page", t => {
+    const ui = preferences(t, { uiFontSize: 18, autoBadgeExcludedApps: ["com.a.one", "com.b.two"] }, { ...smallScreen, w: 568 });
+    ui.click("Excluded Apps");
+    const add = ui.buttons("Add")[0];
+    ui.click("Next");
+    assert.ok(ui.texts().includes("com.b.two"));
+    ui.click("Remove");
+    assert.equal(ui.buttons("Add")[0], add);
+    assert.equal(ui.buttons("Previous").length, 0);
+    assert.ok(ui.texts().includes("com.a.one"));
+    assert.ok(ui.frame.h <= 568);
+});
 
 test("preferences: automatic density uses available height before scrolling, compact keeps text legible", () => {
     const at = (h, uiDensity, uiFontSize = 14) => preferencesLayout({ x: 0, y: 25, w: 1280, h }, 19, { uiDensity, uiFontSize });
@@ -910,6 +1036,47 @@ for (const operation of ["Import", "Export"]) {
         assert.equal(settings.windowLevel, "floating");
     });
 }
+test("picker ownership: stale completion does not raise a newer picker", async t => {
+    for (const first of ["Import", "Export", "Pack"]) {
+        const ui = preferences(t);
+        const tasks = mockTasks();
+        ui.click(first === "Pack" ? "Custom Actions & Search" : "Backup & Updates");
+        const settings = ui.window;
+        ui.click(first === "Pack" ? "Import" : first);
+        ui.click(first === "Import" ? "Actions & Order" : "Floating Badge");
+        ui.click("Backup & Updates");
+        ui.click(first === "Import" ? "Export" : "Import");
+        assert.equal(ui.window, settings);
+        tasks.resolve(0, "/example/stale.json");
+        await finishCommand();
+        assert.equal(settings.windowLevel, "normal", first);
+        tasks.resolve(1, "", first === "Export" ? 1 : 0);
+        await finishCommand();
+        assert.equal(settings.windowLevel, "floating");
+        assert.deepEqual(ui.settings, {});
+    }
+});
+
+test("picker ownership: latest finishes first or a single picker is retired on the same window", async t => {
+    const ui = preferences(t);
+    const tasks = mockTasks();
+    ui.click("Backup & Updates");
+    ui.click("Export");
+    ui.click("Custom Actions & Search");
+    ui.click("Import");
+    tasks.resolve(1);
+    await finishCommand();
+    assert.equal(ui.window.windowLevel, "floating");
+    tasks.resolve(0);
+    await finishCommand();
+    assert.equal(ui.window.windowLevel, "floating");
+    ui.click("Import");
+    ui.click("Floating Badge");
+    tasks.resolve(2);
+    await finishCommand();
+    assert.equal(ui.window.windowLevel, "floating");
+});
+
 function mockFileDialog() {
     let finish;
     hs.task = { create(path, args, callback, input, stream) {
@@ -1563,6 +1730,77 @@ test("preferences: one-row scrolling reuses controls and tracks moves at each ed
     assert.equal(ui.settings.actionEnabled["custom:18"], false);
     assert.equal(ui.settings.actionEnabled.openlink, true);
     assert.equal(ui.created, 1);
+});
+
+test("empty action search: reports zero matches", t => {
+    for (const language of ["en", "zh-Hant"]) {
+        const ui = preferences(t, { language }, smallScreen);
+        const zh = language === "zh-Hant";
+        const original = ui.texts().find(text => text.includes(zh ? "已啟用" : "enabled"));
+        ui.click(zh ? "搜尋動作…" : "Search Actions…");
+        ui.submit(0, "nothing-matches-this-query");
+        assert.ok(ui.texts().includes(zh ? "找到 0 項" : "0 matches"));
+        assert.ok(ui.texts().includes(zh ? "動作與排序" : "Actions & Order"));
+        assert.equal(ui.buttons("↑").length + ui.buttons("↓").length, 0);
+        ui.click(zh ? "清除搜尋" : "Clear Search");
+        assert.ok(ui.texts().includes(original));
+        assert.equal(numbers(ui)[0], 1);
+    }
+});
+
+test("navigation: failed reset preserves live actions, search and offset", t => {
+    const ui = preferences(t, { customSearches: sites(30) }, smallScreen);
+    ui.click("Search Actions…");
+    ui.submit(0, "example.org");
+    ui.click("Scroll Down");
+    ui.click("Backup & Updates");
+    const save = hs.userdefaults.set;
+    hs.userdefaults.set = () => false;
+    ui.click("Reset Defaults");
+    ui.confirm(0);
+    assert.ok(ui.texts().includes("Could not save settings."));
+    ui.click("Actions & Order");
+    assert.equal(ui.buttons("Clear Search").length, 1);
+    assert.ok(ui.texts().includes("Site 2") && !ui.texts().includes("Site 1"));
+    hs.userdefaults.set = () => { throw Error("write failed"); };
+    ui.click("Reset Defaults");
+    ui.confirm(0);
+    assert.ok(ui.texts().includes("Could not save settings."));
+    assert.ok(ui.texts().includes("Site 2"));
+    hs.userdefaults.set = save;
+    ui.click("Reset Defaults");
+    ui.confirm(0);
+    assert.equal(ui.buttons("Search Actions…").length, 1);
+    assert.equal(ui.settings.customActions.length, 0);
+});
+
+test("navigation: successful replacement clears remembered search and offset", async t => {
+    for (const operation of ["import", "reset", "cancel import", "cancel reset", "invalid"]) {
+        const ui = preferences(t, { customSearches: sites(30) }, smallScreen);
+        ui.click("Search Actions…");
+        ui.submit(0, "example.org");
+        ui.click("Scroll Down");
+        ui.click("Backup & Updates");
+        if (operation.endsWith("reset")) {
+            ui.click("Reset Defaults");
+            ui.confirm(operation === "reset" ? 0 : 1);
+        } else {
+            const finish = mockFileDialog();
+            const result = operation === "invalid" ? "{bad" : JSON.stringify({ customSearches: sites(20) });
+            hs.osascript = { javascript: async () => ({ success: true, result }) };
+            ui.click("Import");
+            finish(operation === "cancel import" ? "" : "/example/settings.json");
+            await finishCommand();
+        }
+        ui.click("Actions & Order");
+        if (operation === "reset" || operation === "import") {
+            assert.equal(ui.buttons("Search Actions…").length, 1, operation);
+            assert.equal(numbers(ui)[0], 1, operation);
+        } else {
+            assert.equal(ui.buttons("Clear Search").length, 1, operation);
+            assert.ok(ui.texts().includes("Site 2") && !ui.texts().includes("Site 1"), operation);
+        }
+    }
 });
 
 test("preferences: filter position survives sidebar and font changes, not an explicit reopen", t => {
@@ -2927,6 +3165,23 @@ test("auto density shows ten actions excluding both headers, even at the pin lim
         assert.deepEqual(ui.frame, frame);
     }
     assert.equal(ui.buttons("Pin").length, 10);
+});
+
+test("lifecycle: nested relayout never shows a destroyed window", t => {
+    for (const h of [568, 800]) {
+        const screen = { x: 0, y: 0, w: 880, h: 568 };
+        const ui = preferences(t, { customSearches: sites(1) }, screen);
+        const actions = ui.window;
+        ui.click("Custom Actions & Search");
+        ui.click("Delete");
+        ui.confirm(0);
+        screen.h = h;
+        ui.click("Actions & Order");
+        assert.equal(ui.window === actions, h === 568);
+        assert.ok(ui.texts().includes("Actions & Order"));
+        ui.spoon.stop();
+        assert.equal(ui.destroyed, ui.created);
+    }
 });
 
 test("native pages are built on demand, reused at the current position and released on stop", t => {
