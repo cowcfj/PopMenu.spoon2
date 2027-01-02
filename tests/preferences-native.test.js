@@ -3092,3 +3092,22 @@ test("App packs: plain translation can be added after upgrade and is not restore
         assert.ok(!Object.hasOwn(ui.settings.actionEnabled, id));
     }
 });
+
+
+test("preferences: shortcut output choices share one native row when adding and editing", t => {
+    for (const editing of [false, true]) {
+        const customActions = editing ? [{ id: "custom:1", type: "shortcut", name: "Alias", shortcutId: "a", shortcutName: "Notes", output: "copy" }] : [];
+        const ui = preferences(t, { customActions });
+        ui.click("Custom Actions & Search");
+        ui.click(editing ? "Edit…" : "Add Action");
+        const outputs = ["Copy", "Preview", "Replace", "Ignore"].map(label => ui.buttons(label)[0]);
+        assert.ok(outputs.every(Boolean), "all four shortcut output choices are visible");
+        assert.ok(outputs.every(button => button.parent === outputs[0].parent), "all output choices share one segmented control");
+        assert.equal(ui.texts().filter(text => text === "Output").length, 1, "the output label appears once");
+        outputs[3].press();
+        if (editing) {
+            ui.click("Save");
+            assert.equal(ui.settings.customActions[0].output, "ignore", "selecting Ignore saves the matching output mode");
+        }
+    }
+});
